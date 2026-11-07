@@ -18,7 +18,10 @@ jqc() { jq -r --arg n "$1" "$2" "$SBOM"; }
 build() { ./configure "${GNU[@]}" "${FLAGS[@]}"; make -j$J; make install; }   # default recipe
 
 rm -rf /build && mkdir /build && cd /build
+# Dev loop: ONLY="perl elfutils" builds just those on top of the existing $OUT/buildenv.tar.zst.
+[[ -n ${ONLY:-} ]] && zstd -dcq $OUT/buildenv.tar.zst | tar -x -C /
 for n in $(jq -r '.components | sort_by(.properties[0].value|tonumber)[].name' "$SBOM"); do
+  [[ -z ${ONLY:-} || " $ONLY " == *" $n "* ]] || continue
   echo "=== $n"
   mkdir "$n" && tar -xf "$CACHE/$(jqc $n '.components[]|select(.name==$n)|.externalReferences[0].url|split("/")|last')" -C "$n" --strip-components=1
   ( cd "$n"; FLAGS=(); [[ -f /src/build/recipes/$n.sh ]] && . /src/build/recipes/$n.sh; build )

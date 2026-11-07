@@ -359,6 +359,231 @@
           "value": "14"
         }
       ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/bison@3.8.2",
+      "name": "bison",
+      "version": "3.8.2",
+      "purl": "pkg:generic/bison@3.8.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9bba0214ccf7f1079c5d59210045227bcf619519840ebfa80cd3849cff5a5bf2"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://ftp.gnu.org/gnu/bison/bison-3.8.2.tar.xz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "15"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/flex@2.6.4",
+      "name": "flex",
+      "version": "2.6.4",
+      "purl": "pkg:generic/flex@2.6.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e87aae032bf07c26f85ac0ed3250998c37621d95f8bd748b31f15b33c45ee995"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/westes/flex/releases/download/v2.6.4/flex-2.6.4.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "16"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/bc@7.0.3",
+      "name": "bc",
+      "version": "7.0.3",
+      "purl": "pkg:generic/bc@7.0.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "91eb74caed0ee6655b669711a4f350c25579778694df248e28363318e03c7fc4"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/gavinhoward/bc/releases/download/7.0.3/bc-7.0.3.tar.xz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "17"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/openssl@3.3.2",
+      "name": "openssl",
+      "version": "3.3.2",
+      "purl": "pkg:generic/openssl@3.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2e8a40b01979afe8be0bbfb3de5dc1c6709fedb46d6c89c10da114ab5fc3d281"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/openssl/openssl/releases/download/openssl-3.3.2/openssl-3.3.2.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "18"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/perl@5.40.0",
+      "name": "perl",
+      "version": "5.40.0",
+      "purl": "pkg:generic/perl@5.40.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d5325300ad267624cb0b7d512cfdfcd74fa7fe00c455c5b51a6bd53e5e199ef9"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://www.cpan.org/src/5.0/perl-5.40.0.tar.xz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "19"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/elfutils@0.191",
+      "name": "elfutils",
+      "version": "0.191",
+      "purl": "pkg:generic/elfutils@0.191",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "df76db71366d1d708365fc7a6c60ca48398f14367eb2b8954efc8897147ad871"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://sourceware.org/elfutils/ftp/0.191/elfutils-0.191.tar.bz2"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "23"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/argp-standalone@1.3",
+      "name": "argp-standalone",
+      "version": "1.3",
+      "purl": "pkg:generic/argp-standalone@1.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dec79694da1319acd2238ce95df57f3680fea2482096e483323fddf3d818d8be"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "http://www.lysator.liu.se/~nisse/misc/argp-standalone-1.3.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "20"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/musl-fts@1.2.7",
+      "name": "musl-fts",
+      "version": "1.2.7",
+      "purl": "pkg:generic/musl-fts@1.2.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "49ae567a96dbab22823d045ffebe0d6b14b9b799925e9ca9274d47d26ff482a6"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/void-linux/musl-fts/archive/refs/tags/v1.2.7.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "21"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/musl-obstack@1.2.3",
+      "name": "musl-obstack",
+      "version": "1.2.3",
+      "purl": "pkg:generic/musl-obstack@1.2.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9ffb3479b15df0170eba4480e51723c3961dbe0b461ec289744622db03a69395"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/void-linux/musl-obstack/archive/refs/tags/v1.2.3.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "22"
+        }
+      ]
     }
   ]
 }

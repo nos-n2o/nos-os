@@ -1,0 +1,1 @@
+FLAGS=(--disable-yacc)
