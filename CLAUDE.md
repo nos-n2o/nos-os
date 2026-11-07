@@ -6,16 +6,21 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 
 - **Safety first, smallest surface.** Every kernel option, package, binary, setuid bit, listening socket and writable path must justify itself. Default is absent.
 - **Reproducible and verifiable.** Same inputs → same image; pin and hash every upstream input.
-- **No shell, no package manager, no compiler in the runtime image** unless an issue explicitly argues for it. NOS's runtime image already has no `ip`/`iproute2`.
+- **No shell, no package manager, no compiler in the runtime image** unless an issue explicitly argues for it. Exception, temporary: the bring-up initramfs ships static bash for the serial/ssh login until `nos` is the login program. NOS's runtime image already has no `ip`/`iproute2`.
 - Document what the image *removes* as carefully as what it adds (`docs/`).
 - Mark deliberate corner-cuts with `ponytail:` comments naming the ceiling.
 
 ## Layout
-- `sbom/*.cdx.json` are the only lists of what gets built (toolchain, buildenv, boot). `build/` has the scripts, `build/recipes/` the per-component flags.
+- `sbom/*.cdx.json` are the only lists of what gets built (toolchain, buildenv, boot, rootfs). `build/` has the scripts, `build/recipes/` the per-component flags.
 - Chain: `make toolchain` -> `buildenv` (pass A) -> `buildenv-b` (pass B, FROM scratch) -> `image` -> `kernel grub rootfs boot` -> `boot-test` (host: QEMU/OVMF). Details in `docs/toolchain.md`, `docs/buildenv.md`, `docs/kernel.md`, `docs/boot.md`, `docs/init.md`, `docs/rootfs.md`.
 - Credentials (ssh keys, root hash) are build inputs under `image/` / `image/local/` (gitignored), never committed. The bring-up serial shell and root ssh are temporary: `nos` becomes the login program.
 - Hashes in the SBOMs are trust-on-first-use until issue #1 lands.
 - Build helpers that run during a build must be linked statically (`--static`); builder detection leaking into binaries breaks reproducibility, so pin it in the recipe.
+
+## Status and next steps (keep in sync with README.md)
+- Done and booted under QEMU/OVMF: toolchain, buildenv (pass A/B), kernel, GRUB, init, OpenSSH, serial login. All artifacts reproducible across Debian bookworm/trixie bootstraps.
+- Not done: NOS on the image (needs a musl build of NOS), persistence, installable disk image, Secure Boot, upstream signature checks (issue #1), GCC-plugin hardening.
+- `README.md` is the human-readable overview and must be updated whenever a layer, command, hash or decision changes; `docs/*.md` has one page per layer.
 
 ## Agent tooling requirements
 

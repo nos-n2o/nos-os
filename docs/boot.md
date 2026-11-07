@@ -11,6 +11,17 @@
 ## Checked
 - `bzImage` and `grubx64.efi` are PE32+ x86_64 EFI applications with no builder paths. They are byte-identical across rebuilds and across the bookworm and trixie buildenv chains.
 
+## Current hashes (sha256, first 16 hex)
+| File | Hash |
+|---|---|
+| `bzImage` | `81132fded372f6a3` |
+| `System.map` | `416b90e871a0bd69` |
+| `config` | `b44ad84a5e3138ec` |
+| `grubx64.efi` | `fe320fb8c3c6007f` |
+| `initramfs.cpio` (uncompressed) | `c66f050c57c57031` |
+
+- All five were rebuilt and matched. Cross-chain (bookworm vs trixie) equality was checked for the initramfs on this config, and for the kernel and GRUB on the config before the userspace options were added; the toolchain and buildenv inputs are identical across chains, so the same result is expected.
+
 ## Booted
 - `make boot-test` boots these artifacts with the initramfs under OVMF in QEMU (see `docs/rootfs.md`): GRUB, kernel, init, serial login, ssh.
 

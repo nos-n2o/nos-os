@@ -4,13 +4,113 @@ The operating system image that [NOS](../nos) (a network OS written in Rust) run
 
 A Linux image built from scratch with two goals:
 
-- **Safety** — hardened kernel and userland defaults, least privilege, verifiable builds.
-- **Minimal code surface** — ship only what NOS needs to run; everything else is absent, not disabled.
+- **Safety**: hardened kernel and userland defaults, least privilege, verifiable and reproducible builds.
+- **Minimal code surface**: ship only what NOS needs to run. Everything else is absent, not disabled.
+
+Everything is built from pinned upstream sources listed in SBOMs, inside Docker, offline, and the results are byte-for-byte reproducible.
 
 ## Status
 
-Reproducible musl GCC toolchain, a `FROM scratch` kernel build environment, and the kernel (`bzImage`, EFI stub) plus GRUB (`grubx64.efi`) build offline from SBOMs. A tiny init, OpenSSH and a serial login run from an initramfs, booted and tested under QEMU/OVMF. Not yet: NOS itself (musl build), persistence, installable disk image, Secure Boot. See `CLAUDE.md` and `docs/`.
+| Piece | State |
+|---|---|
+| musl GCC toolchain (static, relocatable) | Done, reproducible across Debian bookworm and trixie builders |
+| Kernel build environment (`FROM scratch` image) | Done, reproducible; builds the kernel's host tools offline |
+| Linux 6.12 kernel (`bzImage`, EFI stub) | Done: tinyconfig + NOS needs, hardened, no modules |
+| GRUB 2.12 (x86_64-efi) | Done: one self-contained `grubx64.efi` |
+| Init, OpenSSH, serial login (initramfs) | Done, booted and tested under QEMU/OVMF |
+| NOS itself running on the image | **Not yet** (NOS is built for glibc today; needs a musl build) |
+| Persistence, installable disk image, Secure Boot, signature checks | Not yet (see [Roadmap](#roadmap)) |
 
-## Workflow
+## How it fits together
 
-Work is issue-driven via the `/issue` Claude Code command (planner and implementer agents in `.claude/`).
+```
+sbom/*.cdx.json  ->  make toolchain      musl GCC + binutils, built twice so no builder binary ships
+                 ->  make buildenv       kernel build deps (bash, make, perl, openssl, libelf, ...)  pass A, in Debian
+                 ->  make buildenv-b     same deps rebuilt inside a FROM scratch image               pass B (shipped)
+                 ->  make image          nos-os-buildenv: toolchain + pass B, nothing else
+                 ->  make boot           kernel + GRUB + initramfs (init, sshd, bash), offline in that image
+                 ->  make boot-test      boots them under QEMU/OVMF on the host and logs in
+```
+
+- **SBOM is the input.** `sbom/toolchain.cdx.json`, `buildenv.cdx.json`, `boot.cdx.json`, `rootfs.cdx.json` (CycloneDX) list every upstream component with version, URL and SHA-256. The build refuses any file whose hash differs, so what is audited is what is built.
+- **Two passes.** Debian only bootstraps the first compiler. Pass B rebuilds everything in an image that contains just the new toolchain and pass-A tools, so no distro binary shapes the result.
+- **Offline builds.** Sources are fetched and hash-checked first; compiling happens with `--network none`.
+
+## Quick start
+
+Host needs: `docker`, `make`, `jq`, `curl`, `zstd`, `tar`. For `boot-test` also: `qemu-system-x86_64`, OVMF, KVM, `mtools`, `sgdisk`, `ssh`, `mkpasswd`, `python3`. Output goes to `out/` (override with `OUT=`).
+
+```
+make toolchain buildenv buildenv-b image   # once, ~1-2 h of compiling
+make boot                                  # kernel + GRUB + initramfs -> out/boot/ (+ SHA256SUMS)
+make boot-test                             # boots it in QEMU, serial + ssh logins
+make kernel-smoke                          # kernel host tools build inside the shipped image
+```
+
+`out/boot/` then holds `bzImage`, `grubx64.efi`, `initramfs.cpio.zst`, `config`, `System.map`.
+
+To be able to log in over ssh, add public keys to `image/authorized_keys` and optionally a password hash (`mkpasswd -m sha-512`) in the gitignored `image/local/root.hash`, then `make rootfs`. The default image has root locked and no keys: no remote login. Credentials are build inputs and never committed.
+
+## What is in the image
+
+- **Kernel**: tinyconfig plus tracked fragments in `kernel/fragments/`: x86_64, EFI stub, serial console, virtio, the networking NOS uses (VRF, bridge, bonding, VXLAN, tc, TCP-MD5/AO, ...) and non-plugin hardening (KASLR, stack protector, FORTIFY, hardened usercopy, init-on-alloc, PTI, retpoline, seccomp). **No modules**, no BPF syscall, kexec, /dev/mem, io_uring. The build fails if a requested option does not survive Kconfig or a forbidden one (`kernel/forbidden.txt`) is on. Why each option exists: [docs/kernel.md](docs/kernel.md).
+- **GRUB**: UEFI only, one `grubx64.efi` with an explicit minimal module list and its config embedded. No module directory on disk.
+- **Init** (`init/init.c`, ~190 lines of C): mounts, optional static IP from the kernel cmdline (`nos.ip=A.B.C.D/N`, absent means no network), a compile-time service table, reaping, power signals. No config file or dependency graph on purpose. [docs/init.md](docs/init.md)
+- **ssh**: OpenSSH `sshd` only (no client, scp or sftp; no PAM), key and password login for now, host key generated at each boot. [docs/rootfs.md](docs/rootfs.md)
+- **Serial console**: GRUB, kernel and a login program on `ttyS0` (115200 8N1).
+
+### Bring-up shortcuts (temporary, by design)
+- The serial console gives an **unauthenticated bash**, and ssh allows root with key or password. Both go away when `nos` is the login program: it authenticates itself (argon2id), and sshd then runs `AuthenticationMethods none` + `ForceCommand nos`.
+- GCC-plugin hardening (RANDSTRUCT, STACKLEAK) is off because the toolchain's gcc is static and cannot load plugins.
+
+## Reproducibility
+
+Same sources give the same bytes, regardless of which Debian release bootstraps the build:
+
+| Artifact | SHA-256 (start) | Checked |
+|---|---|---|
+| Toolchain tar | `15cb74b0` | bookworm vs trixie builders |
+| Buildenv (pass B) tar | `828053e5` | two reruns + build from a trixie pass A |
+| `initramfs.cpio` | `c66f050c` | rebuild + build through the trixie chain |
+| `bzImage` / `grubx64.efi` | `81132fde` / `fe320fb8` | rebuild (current config); the bookworm/trixie-chain check ran on the previous config, and both chains produce identical toolchain and buildenv tars |
+
+Hashes are of the uncompressed tar/cpio because zstd output differs between zstd versions.
+
+Things that broke reproducibility on the way, now fixed (worth knowing if you add components): perl's Configure stamps the build date into its config; `tar` bakes in whichever compressor it finds at configure time; build-time helper programs must be linked `--static` or they cannot run in the `FROM scratch` pass.
+
+## Security notes
+
+- **Hashes are trust-on-first-use**: they were computed from our own downloads, not checked against upstream signatures (only the kernel was compared with kernel.org's list). Tracked in [issue #1](https://github.com/nos-n2o/nos-os/issues/1).
+- Everything that ships is static musl; nothing from the Debian bootstrap is in the result.
+- Default image: no remote login possible until you provide credentials.
+
+## Repository layout
+
+```
+sbom/        CycloneDX lists of every upstream input (the source of truth)
+build/       build scripts (toolchain, buildenv, kernel, grub, openssh, initramfs, smoke tests)
+build/recipes/  per-component configure flags for the buildenv
+docker/      builder (Debian, pinned by digest + apt snapshot) and the FROM scratch image
+kernel/      config fragments and the forbidden-option list
+boot/        GRUB config embedded in grubx64.efi
+init/        PID 1
+image/       files that go into the rootfs (passwd, sshd_config, ...) and credential inputs
+tools/       host-side boot test
+docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
+.claude/     issue-driven agent workflow (/issue); see CLAUDE.md
+```
+
+## Roadmap
+
+- Build NOS for musl (it is glibc/dynamic today) and run `nos-watchdogd` under this init: `/run/nos`, `/var/lib/nos`, a `nos` user, file capabilities.
+- Make `nos` the login program on serial and ssh; remove bash from the shipped image.
+- Verify upstream signatures for every SBOM component ([#1](https://github.com/nos-n2o/nos-os/issues/1)).
+- Persistence (config, logs, ssh host key), an installable disk image / ESP layout, Secure Boot signing.
+- Decide on GCC-plugin hardening vs the static toolchain; real NIC drivers per target hardware.
+- Pin the trixie base image by digest if `make repro` becomes CI.
+
+## Documentation
+
+[toolchain](docs/toolchain.md) · [buildenv](docs/buildenv.md) · [kernel](docs/kernel.md) · [boot](docs/boot.md) · [init](docs/init.md) · [rootfs and ssh](docs/rootfs.md)
+
+Work is issue-driven: the `/issue` Claude Code command plans and implements labelled GitHub issues (`.claude/`).
