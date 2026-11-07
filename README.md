@@ -9,7 +9,7 @@ A Linux image built from scratch with two goals:
 
 ## Status
 
-Bootstrapping: no build system yet. See `CLAUDE.md` for project rules and the issue workflow.
+Reproducible musl GCC toolchain, a `FROM scratch` kernel build environment, and the kernel (`bzImage`, EFI stub) plus GRUB (`grubx64.efi`) build offline from SBOMs. Not yet: rootfs, init, disk image, boot test. See `CLAUDE.md` and `docs/`.
 
 ## Workflow
 

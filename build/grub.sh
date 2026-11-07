@@ -9,6 +9,11 @@ export CFLAGS="-O2 -ffile-prefix-map=/build=." LDFLAGS="--static"   # host tools
 rm -rf /build/grub && mkdir -p /build/grub /tmp/gr $OUT && cd /build/grub
 tar -xf "$CACHE/$tarball" --strip-components=1
 export MAKEINFO=true HELP2MAN=true
+# configure demands a Python, but only gentpl.py (makefile regeneration, not needed for a release tarball) uses it.
+# ponytail: PYTHON=true; if make ever tries to regenerate it fails loudly instead of silently building wrong.
+export PYTHON=true
+export BUILD_LDFLAGS=--static   # build-time helpers (gentrigtables) run during make; must be static like everything here
+echo "depends bli part_gpt" > grub-core/extra_deps.lst   # normally written by upstream autogen.sh; release tarballs omit it
 ./configure --prefix=/opt/grub --with-platform=efi --target=x86_64 --disable-nls --disable-werror \
   --disable-grub-mkfont --disable-grub-themes --disable-device-mapper --disable-libzfs
 make -j"$(nproc)"

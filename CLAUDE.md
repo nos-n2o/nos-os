@@ -10,6 +10,12 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 - Document what the image *removes* as carefully as what it adds (`docs/`).
 - Mark deliberate corner-cuts with `ponytail:` comments naming the ceiling.
 
+## Layout
+- `sbom/*.cdx.json` are the only lists of what gets built (toolchain, buildenv, boot). `build/` has the scripts, `build/recipes/` the per-component flags.
+- Chain: `make toolchain` -> `buildenv` (pass A) -> `buildenv-b` (pass B, FROM scratch) -> `image` -> `kernel grub boot`. Details in `docs/toolchain.md`, `docs/buildenv.md`, `docs/kernel.md`, `docs/boot.md`.
+- Hashes in the SBOMs are trust-on-first-use until issue #1 lands.
+- Build helpers that run during a build must be linked statically (`--static`); builder detection leaking into binaries breaks reproducibility, so pin it in the recipe.
+
 ## Agent tooling requirements
 
 Every agent (main session and subagents) MUST use `rtk` for shell commands (subagents don't inherit the global CLAUDE.md). If a `.codegraph/` index exists, use CodeGraph (`codegraph explore "<query>"`) before grep/find/Read; none exists yet, so plain search is fine.

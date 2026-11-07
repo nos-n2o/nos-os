@@ -23,8 +23,11 @@ make -s olddefconfig
 # Audit: every requested symbol must have survived kconfig dependency resolution; no forbidden one may be on.
 fail=0
 while read -r line; do
-  [[ $line == CONFIG_* ]] || continue
-  grep -qx "$line" .config || { echo "AUDIT: requested $line not in final .config (unmet dependency?)"; fail=1; }
+  case $line in
+    CONFIG_*) grep -qx "$line" .config || { echo "AUDIT: requested $line not in final .config (unmet dependency?)"; fail=1; } ;;
+    "# CONFIG_"*" is not set") sym=${line#\# }; sym=${sym%% *}
+      grep -q "^$sym=[ym]" .config && { echo "AUDIT: $sym should be off but is on"; fail=1; } ;;
+  esac
 done < /tmp/frags.config
 while read -r sym; do
   [[ -z $sym || $sym == \#* ]] && continue
