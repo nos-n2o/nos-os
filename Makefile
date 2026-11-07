@@ -3,7 +3,7 @@ SUITE ?= bookworm
 OUT   ?= out
 RUN    = docker run --rm $(if $(ONLY),-e ONLY="$(ONLY)") --network none --security-opt label=disable -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro -v $(CURDIR)/$(OUT):/out nos-os-builder
 
-.PHONY: builder toolchain verify repro buildenv bootimage buildenv-b image kernel-smoke
+.PHONY: kernel grub boot builder toolchain verify repro buildenv bootimage buildenv-b image kernel-smoke
 builder:
 	docker build -q -f docker/builder.Dockerfile --build-arg BASE=$(BASE) --build-arg SUITE=$(SUITE) -t nos-os-builder .
 
@@ -55,3 +55,12 @@ image:
 # Kernel host tools (kconfig, objtool, sign-file) build inside the shipped image, offline.
 kernel-smoke:
 	docker run --rm --network none --security-opt label=disable -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro nos-os-buildenv /src/build/kernel-smoke.sh
+
+# Kernel + GRUB, built offline in the shipped image. Output: $(OUT)/boot/{bzImage,System.map,config,grubx64.efi,SHA256SUMS}
+BOOTRUN = docker run --rm --network none --security-opt label=disable -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro -v $(CURDIR)/$(OUT)/boot:/out/boot nos-os-buildenv
+kernel:
+	build/fetch.sh && mkdir -p $(OUT)/boot && $(BOOTRUN) /src/build/kernel.sh
+grub:
+	build/fetch.sh sbom/boot.cdx.json && mkdir -p $(OUT)/boot && $(BOOTRUN) /src/build/grub.sh
+boot: kernel grub
+	cd $(OUT)/boot && sha256sum bzImage System.map config grubx64.efi > SHA256SUMS && cat SHA256SUMS

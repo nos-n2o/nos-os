@@ -1,0 +1,39 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "nos-os-boot",
+      "version": "0"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/grub@2.12",
+      "name": "grub",
+      "version": "2.12",
+      "purl": "pkg:generic/grub@2.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f3c97391f7c4eaa677a78e090c7e97e6dc47b16f655f04683ebd37bef7fe0faa"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://ftp.gnu.org/gnu/grub/grub-2.12.tar.xz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "1"
+        }
+      ]
+    }
+  ]
+}
