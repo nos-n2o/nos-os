@@ -7,7 +7,7 @@ RUN    = docker run --rm --network none --security-opt label=disable -v $(CURDIR
 toolchain:
 	build/fetch.sh
 	docker build -q -f docker/builder.Dockerfile --build-arg BASE=$(BASE) --build-arg SUITE=$(SUITE) -t nos-os-builder .
-	mkdir -p $(OUT) && rm -f $(OUT)/toolchain.tar.zst*
+	mkdir -p $(OUT) && rm -f $(OUT)/toolchain.tar*
 	$(RUN) /src/build/toolchain.sh
 
 verify:
@@ -16,4 +16,4 @@ verify:
 # Same sources, different builder OS: the tarball hash must not change.
 repro:
 	$(MAKE) toolchain OUT=out/a && $(MAKE) toolchain OUT=out/b BASE=debian:trixie-slim SUITE=trixie
-	diff out/a/toolchain.tar.zst.sha256 out/b/toolchain.tar.zst.sha256 && echo "repro: identical"
+	diff out/a/toolchain.tar.sha256 out/b/toolchain.tar.sha256 && echo "repro: identical"

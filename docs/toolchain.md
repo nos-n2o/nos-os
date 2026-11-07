@@ -6,13 +6,13 @@ A hermetic, reproducible `x86_64-nos-linux-musl` GCC, built inside Docker from t
 - `sbom/toolchain.cdx.json` (CycloneDX) is the only input list: name, version, URL, SHA-256, build order.
 - `build/fetch.sh` downloads each URL and refuses any file whose SHA-256 differs.
 - `docker/builder.Dockerfile` is the bootstrap host: base pinned by digest, apt pinned to a `snapshot.debian.org` date.
-- `build/toolchain.sh` runs offline in the builder: binutils → kernel headers → gcc stage 1 → musl → final gcc (C, C++). Host tools link statically, paths are remapped, timestamps fixed, tar sorted.
-- Output: `out/toolchain.tar.zst` + `.sha256`.
+- `build/toolchain.sh` runs offline in the builder: binutils → kernel headers → gcc stage 1 → musl → final gcc (C, C++), then binutils + gcc are **rebuilt with that musl toolchain** (static, `--disable-lto`) so no shipped binary was compiled by the builder's own gcc/glibc. Paths are remapped, timestamps fixed, tar sorted, man/info pages dropped.
+- Output: `out/toolchain.tar.zst` plus `toolchain.tar.sha256`, the hash of the *uncompressed* tar (zstd output differs between builder zstd versions, the tar does not).
 
 ## Commands
 - `make toolchain` — fetch, build, pack.
 - `make verify` — compile static C and C++ programs with the result; check no dynamic deps, no builder paths.
-- `make repro` — build under two different Debian releases; the tarball hashes must match.
+- `make repro` — build under two different Debian releases; the tar hashes must match (verified: bookworm and trixie give identical `15cb74b0…`).
 
 ## Bump a component
 - Edit version, URL and SHA-256 in the SBOM, run `make toolchain verify`.
