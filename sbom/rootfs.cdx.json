@@ -1,0 +1,39 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "nos-os-rootfs",
+      "version": "0"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/openssh@10.6p2",
+      "name": "openssh",
+      "version": "10.6p2",
+      "purl": "pkg:generic/openssh@10.6p2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "1"
+        }
+      ]
+    }
+  ]
+}

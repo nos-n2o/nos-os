@@ -9,7 +9,7 @@ A Linux image built from scratch with two goals:
 
 ## Status
 
-Reproducible musl GCC toolchain, a `FROM scratch` kernel build environment, and the kernel (`bzImage`, EFI stub) plus GRUB (`grubx64.efi`) build offline from SBOMs. Not yet: rootfs, init, disk image, boot test. See `CLAUDE.md` and `docs/`.
+Reproducible musl GCC toolchain, a `FROM scratch` kernel build environment, and the kernel (`bzImage`, EFI stub) plus GRUB (`grubx64.efi`) build offline from SBOMs. A tiny init, OpenSSH and a serial login run from an initramfs, booted and tested under QEMU/OVMF. Not yet: NOS itself (musl build), persistence, installable disk image, Secure Boot. See `CLAUDE.md` and `docs/`.
 
 ## Workflow
 

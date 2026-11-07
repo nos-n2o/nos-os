@@ -57,13 +57,13 @@ kernel-smoke:
 	docker run --rm --network none --security-opt label=disable -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro nos-os-buildenv /src/build/kernel-smoke.sh
 
 # Kernel + GRUB, built offline in the shipped image. Output: $(OUT)/boot/{bzImage,System.map,config,grubx64.efi,SHA256SUMS}
-BOOTRUN = docker run --rm --network none --security-opt label=disable -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro -v $(CURDIR)/$(OUT)/boot:/out/boot nos-os-buildenv
+BOOTRUN = docker run --rm --network none --security-opt label=disable $(if $(CREDS),-v $(CREDS):/creds:ro -e CREDS=/creds) -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro -v $(CURDIR)/$(OUT)/boot:/out/boot nos-os-buildenv
 kernel:
 	build/fetch.sh && mkdir -p $(OUT)/boot && $(BOOTRUN) /src/build/kernel.sh
 grub:
 	build/fetch.sh sbom/boot.cdx.json && mkdir -p $(OUT)/boot && $(BOOTRUN) /src/build/grub.sh
 rootfs:
-	mkdir -p $(OUT)/boot && $(BOOTRUN) /src/build/initramfs.sh
+	build/fetch.sh sbom/rootfs.cdx.json && mkdir -p $(OUT)/boot && $(BOOTRUN) /src/build/initramfs.sh
 boot: kernel grub rootfs
 	cd $(OUT)/boot && sha256sum bzImage System.map config grubx64.efi initramfs.cpio.sha256 > SHA256SUMS && cat SHA256SUMS
 
