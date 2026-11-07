@@ -6,6 +6,8 @@ build() {
   make -j$J -C lib
   make -j$J -C libelf libelf.a
   make -C libelf install-includeHEADERS install-pkgincludeHEADERS 2>/dev/null || true
-  install -D -m 644 libelf/libelf.a $PREFIX/lib/libelf.a
+  # The kernel's objtool links a bare -lelf, but libelf.a needs zlib (mandatory in elfutils): fold libz.a into it.
+  # ponytail: avoids shipping pkg-config; revisit if another consumer wants a separate libz.
+  printf 'create %s/lib/libelf.a\naddlib libelf/libelf.a\naddlib %s/lib/libz.a\nsave\nend\n' $PREFIX $PREFIX | ar -M
   install -m 644 libelf/libelf.h libelf/gelf.h libelf/nlist.h $PREFIX/include/
 }
