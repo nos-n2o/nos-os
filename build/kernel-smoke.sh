@@ -2,7 +2,8 @@
 # Inside a container with the toolchain + buildenv: build the kernel's host tools (not a kernel).
 # Proves flex, bison, bc, perl, openssl, libelf and the shell tools are enough for kbuild.
 set -euo pipefail
-zstd -dcq /out/toolchain.tar.zst | tar -x -C /; zstd -dcq /out/buildenv.tar.zst | tar -x -C /
+# Run in the shipped image (nos-os-buildenv). In the Debian builder, unpack the tarballs from /out first.
+if [[ ! -d /opt/nos-buildenv ]]; then zstd -dcq /out/toolchain.tar.zst | tar -x -C /; zstd -dcq /out/buildenv.tar.zst | tar -x -C /; fi
 export PATH=/opt/nos-buildenv/bin:/opt/nos-toolchain/bin:$PATH
 mkdir /k && cd /k && tar -xf /cache/$(jq -r '.components[]|select(.name=="linux")|.externalReferences[0].url|split("/")|last' /src/sbom/toolchain.cdx.json) --strip-components=1
 export HOSTCC=gcc HOSTLDFLAGS="--static -L/opt/nos-buildenv/lib" HOSTCFLAGS="-I/opt/nos-buildenv/include" CC=gcc

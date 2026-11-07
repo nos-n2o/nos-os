@@ -3,7 +3,7 @@ SUITE ?= bookworm
 OUT   ?= out
 RUN    = docker run --rm $(if $(ONLY),-e ONLY="$(ONLY)") --network none --security-opt label=disable -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro -v $(CURDIR)/$(OUT):/out nos-os-builder
 
-.PHONY: builder toolchain verify repro buildenv
+.PHONY: builder toolchain verify repro buildenv bootimage buildenv-b image kernel-smoke
 builder:
 	docker build -q -f docker/builder.Dockerfile --build-arg BASE=$(BASE) --build-arg SUITE=$(SUITE) -t nos-os-builder .
 
@@ -25,3 +25,33 @@ buildenv: builder
 	build/fetch.sh sbom/buildenv.cdx.json
 	$(if $(ONLY),,rm -f $(OUT)/buildenv.tar*)
 	$(RUN) /src/build/buildenv.sh
+
+# Stage a FROM scratch rootfs from a toolchain + buildenv tarball: $(call stage,<toolchain.tar.zst>,<buildenv.tar.zst>,<dir>,<name>)
+define stage
+	rm -rf $(3) && mkdir -p $(3)/bin $(3)/usr/bin $(3)/etc
+	zstd -dcq $(1) | tar -xf - -C $(3)
+	zstd -dcq $(2) | tar -xf - -C $(3) --transform 's,^opt/nos-buildenv,opt/$(4),'
+	ln -s /opt/$(4)/bin/bash $(3)/bin/sh && ln -s /opt/$(4)/bin/env $(3)/usr/bin/env
+	echo 'root:x:0:0:root:/root:/bin/sh' > $(3)/etc/passwd
+endef
+
+# Pass B: rebuild buildenv inside a FROM scratch image holding only the toolchain + pass-A buildenv, so no distro
+# tool shaped the result. Needs pass A in $(OUT). Output: $(BOUT)/buildenv.tar.zst (the shipped one).
+BOUT ?= $(OUT)/passB
+bootimage:
+	$(call stage,$(OUT)/toolchain.tar.zst,$(OUT)/buildenv.tar.zst,$(OUT)/fs,nos-bootstrap)
+	docker build -q -f docker/buildenv.Dockerfile --build-arg ROOT=nos-bootstrap -t nos-os-boot $(OUT)/fs
+
+buildenv-b: bootimage
+	build/fetch.sh sbom/buildenv.cdx.json
+	rm -rf $(BOUT) && mkdir -p $(BOUT) && cp $(OUT)/toolchain.tar.zst $(BOUT)/
+	docker run --rm --network none --security-opt label=disable -e BOOT=/opt/nos-bootstrap -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro -v $(CURDIR)/$(BOUT):/out nos-os-boot /src/build/buildenv.sh
+
+# The shipped kernel build environment: toolchain + pass-B buildenv, nothing else.
+image:
+	$(call stage,$(OUT)/toolchain.tar.zst,$(BOUT)/buildenv.tar.zst,$(OUT)/imgfs,nos-buildenv)
+	docker build -q -f docker/buildenv.Dockerfile -t nos-os-buildenv $(OUT)/imgfs
+
+# Kernel host tools (kconfig, objtool, sign-file) build inside the shipped image, offline.
+kernel-smoke:
+	docker run --rm --network none --security-opt label=disable -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro nos-os-buildenv /src/build/kernel-smoke.sh

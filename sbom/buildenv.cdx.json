@@ -584,6 +584,56 @@
           "value": "22"
         }
       ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/jq@1.7.1",
+      "name": "jq",
+      "version": "1.7.1",
+      "purl": "pkg:generic/jq@1.7.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "478c9ca129fd2e3443fe27314b455e211e0d8c60bc8ff7df703873deeee580c2"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-1.7.1.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "24"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/bzip2@1.0.8",
+      "name": "bzip2",
+      "version": "1.0.8",
+      "purl": "pkg:generic/bzip2@1.0.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "25"
+        }
+      ]
     }
   ]
 }

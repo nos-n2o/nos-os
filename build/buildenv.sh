@@ -5,8 +5,13 @@ set -euo pipefail
 SBOM=/src/sbom/buildenv.cdx.json CACHE=/cache OUT=/out
 TARGET=x86_64-nos-linux-musl PREFIX=/opt/nos-buildenv
 zstd -dcq $OUT/toolchain.tar.zst | tar -x -C /
-export PATH=$PREFIX/bin:/opt/nos-toolchain/bin:$PATH LC_ALL=C TZ=UTC
+export PATH=$PREFIX/bin:/opt/nos-toolchain/bin${BOOT:+:$BOOT/bin}:$PATH LC_ALL=C TZ=UTC   # BOOT: pass-B bootstrap tools
 J=$(nproc)
+# Pass B: the bootstrap tools live under $BOOT but were built for /opt/nos-buildenv; perl and bison read their data at runtime.
+if [[ -n ${BOOT:-} ]]; then
+  for d in $BOOT/lib/perl5/*/ $BOOT/lib/perl5/*/x86_64-linux; do PERL5LIB=${PERL5LIB:+$PERL5LIB:}$d; done
+  export PERL5LIB BISON_PKGDATADIR=$BOOT/share/bison
+fi
 
 # Native build of musl-static programs: build == host == target, so configure runs its test programs.
 export CC=gcc AR=ar RANLIB=ranlib STRIP=strip   # native musl toolchain: unprefixed, first on PATH
@@ -28,7 +33,7 @@ for n in $(jq -r '.components | sort_by(.properties[0].value|tonumber)[].name' "
 done
 
 # Drop docs, strip, pack deterministically (hash of the uncompressed tar: zstd output varies by version).
-rm -rf $PREFIX/share/man $PREFIX/share/info $PREFIX/share/doc $PREFIX/lib/pkgconfig $PREFIX/lib/*.la
+rm -rf $PREFIX/man $PREFIX/share/man $PREFIX/share/info $PREFIX/share/doc $PREFIX/lib/pkgconfig $PREFIX/lib/*.la
 find $PREFIX -type f -perm -u+x -exec sh -c '$STRIP --strip-unneeded "$1" 2>/dev/null || true' _ {} \;
 tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -cf - -C / opt/nos-buildenv |
   tee >(sha256sum | sed 's/-$/buildenv.tar/' > $OUT/buildenv.tar.sha256) | zstd -19 -T1 -q > $OUT/buildenv.tar.zst
