@@ -6,3 +6,4 @@
 /.claude/scheduled_tasks.lock
 /cache
 /out
+/image/local/

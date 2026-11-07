@@ -3,7 +3,7 @@ SUITE ?= bookworm
 OUT   ?= out
 RUN    = docker run --rm $(if $(ONLY),-e ONLY="$(ONLY)") --network none --security-opt label=disable -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro -v $(CURDIR)/$(OUT):/out nos-os-builder
 
-.PHONY: kernel grub boot builder toolchain verify repro buildenv bootimage buildenv-b image kernel-smoke
+.PHONY: kernel grub rootfs boot-test boot builder toolchain verify repro buildenv bootimage buildenv-b image kernel-smoke
 builder:
 	docker build -q -f docker/builder.Dockerfile --build-arg BASE=$(BASE) --build-arg SUITE=$(SUITE) -t nos-os-builder .
 
@@ -62,5 +62,11 @@ kernel:
 	build/fetch.sh && mkdir -p $(OUT)/boot && $(BOOTRUN) /src/build/kernel.sh
 grub:
 	build/fetch.sh sbom/boot.cdx.json && mkdir -p $(OUT)/boot && $(BOOTRUN) /src/build/grub.sh
-boot: kernel grub
-	cd $(OUT)/boot && sha256sum bzImage System.map config grubx64.efi > SHA256SUMS && cat SHA256SUMS
+rootfs:
+	mkdir -p $(OUT)/boot && $(BOOTRUN) /src/build/initramfs.sh
+boot: kernel grub rootfs
+	cd $(OUT)/boot && sha256sum bzImage System.map config grubx64.efi initramfs.cpio.sha256 > SHA256SUMS && cat SHA256SUMS
+
+# Boots the artifacts under OVMF/QEMU on the host (needs qemu, OVMF, mtools, sgdisk, KVM) and logs in.
+boot-test:
+	tools/boot-test.sh $(OUT)/boot
