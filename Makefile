@@ -3,6 +3,10 @@ SUITE ?= bookworm
 OUT   ?= out
 
 # Host-side driver: orchestrates from outside the containers, never copied into an image. Needs cargo on the host.
+# Terse by default (one line per component, full log in $(OUT)/nos-build-*.log); `make <target> V=1` streams the build output.
+ifdef V
+export NOS_BUILD_VERBOSE = 1
+endif
 NB = tools/nos-build/target/release/nos-build
 $(NB): $(wildcard tools/nos-build/src/*.rs) tools/nos-build/Cargo.toml tools/nos-build/Cargo.lock
 	cargo build --release --offline --locked --manifest-path tools/nos-build/Cargo.toml

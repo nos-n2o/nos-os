@@ -66,12 +66,11 @@ pub fn build(o: &Opts) -> Res<()> {
     let mut comps: Vec<&serde_json::Value> = sbom::components(&doc).iter().collect();
     comps.sort_by_key(|c| c["properties"][0]["value"].as_str().unwrap().parse::<u32>().unwrap());
     let ctx = recipes::Ctx { prefix: PREFIX, target: TARGET, cflags: &cflags, j: &j };
-    for c in comps {
+    comps.retain(|c| o.only.is_empty() || o.only.iter().any(|x| x == c["name"].as_str().unwrap()));
+    let total = comps.len();
+    for (i, c) in comps.into_iter().enumerate() {
         let n = c["name"].as_str().unwrap();
-        if !o.only.is_empty() && !o.only.iter().any(|x| x == n) {
-            continue;
-        }
-        println!("=== {n}");
+        crate::ui::begin(&format!("[{}/{total}] {n} {}", i + 1, c["version"].as_str().unwrap_or("")));
         s.cwd = "/build".into();
         let tarball = sbom::url(c).unwrap().rsplit('/').next().unwrap();
         s.run(&["mkdir", n])?;
@@ -81,6 +80,7 @@ pub fn build(o: &Opts) -> Res<()> {
     }
     s.cwd = "/".into();
 
+    crate::ui::begin("pack buildenv.tar.zst");
     // Drop docs, strip, pack deterministically (hash of the uncompressed tar: zstd output varies by version).
     s.run(&["rm", "-rf", &format!("{PREFIX}/man"), &format!("{PREFIX}/share/man"), &format!("{PREFIX}/share/info"), &format!("{PREFIX}/share/doc"), &format!("{PREFIX}/lib/pkgconfig")])?;
     s.run(&["find", &format!("{PREFIX}/lib"), "-maxdepth", "1", "-name", "*.la", "-delete"])?;
@@ -90,6 +90,7 @@ pub fn build(o: &Opts) -> Res<()> {
     let sum = s.stream_hashed_zst(&["tar", "--sort=name", &format!("--mtime=@{epoch}"), "--owner=0", "--group=0", "--numeric-owner", "-cf", "-", "-C", "/", "opt/nos-buildenv"], &base)?;
     let line = format!("{sum}  buildenv.tar\n");
     fs::write(Path::new(&o.out).join("buildenv.tar.sha256"), &line)?;
-    print!("{line}");
+    crate::ui::end();
+    print!("buildenv.tar sha256 {line}");
     Ok(())
 }

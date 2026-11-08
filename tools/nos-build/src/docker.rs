@@ -60,15 +60,15 @@ impl Session {
         }
         c.arg(&self.name).args(argv);
         if tty_out {
-            c.stdout(Stdio::inherit());
+            c.stdout(crate::ui::out()).stderr(crate::ui::err());
         }
         c
     }
 
     /// Like `run` but stdout is discarded (noisy configure/make whose output is not interesting; stderr still shows).
     pub fn run_quiet(&self, argv: &[&str]) -> Res<()> {
-        println!("+ {} >/dev/null", argv.join(" "));
-        if self.cmd(argv, false).stdout(Stdio::null()).status()?.success() {
+        crate::ui::log(&format!("+ {} >/dev/null", argv.join(" ")));
+        if self.cmd(argv, false).stdout(Stdio::null()).stderr(crate::ui::err()).status()?.success() {
             Ok(())
         } else {
             Err(format!("step failed: {}", argv.join(" ")).into())
@@ -88,7 +88,7 @@ impl Session {
 
     /// Run a step; output goes to the terminal. Fail-fast.
     pub fn run(&self, argv: &[&str]) -> Res<()> {
-        println!("+ {}", argv.join(" "));
+        crate::ui::log(&format!("+ {}", argv.join(" ")));
         if self.cmd(argv, true).status()?.success() {
             Ok(())
         } else {
@@ -97,7 +97,7 @@ impl Session {
     }
 
     pub fn run_env(&self, argv: &[&str], over: &[(&str, &str)]) -> Res<()> {
-        println!("+ {} {}", over.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "), argv.join(" "));
+        crate::ui::log(&format!("+ {} {}", over.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "), argv.join(" ")));
         if self.cmd_with(argv, true, over, false).status()?.success() {
             Ok(())
         } else {
@@ -107,7 +107,7 @@ impl Session {
 
     /// Feed `input` to the command's stdin (the shell's `printf ... | cmd`).
     pub fn run_stdin(&self, argv: &[&str], input: &str) -> Res<()> {
-        println!("+ {} < <{} bytes>", argv.join(" "), input.len());
+        crate::ui::log(&format!("+ {} < <{} bytes>", argv.join(" "), input.len()));
         let mut c = self.cmd_with(argv, true, &[], true);
         let mut ch = c.stdin(Stdio::piped()).spawn()?;
         ch.stdin.take().unwrap().write_all(input.as_bytes())?;
@@ -127,7 +127,7 @@ impl Session {
 
     /// Like `run` but a failure is not an error (the old `|| true`).
     pub fn run_lenient(&self, argv: &[&str]) -> Res<()> {
-        println!("+ {}", argv.join(" "));
+        crate::ui::log(&format!("+ {}", argv.join(" ")));
         self.cmd(argv, true).status()?;
         Ok(())
     }
@@ -148,8 +148,8 @@ impl Session {
     /// Stream a command's stdout to the host: returns the SHA-256 of the raw stream while writing it compressed with host zstd.
     pub fn stream_hashed_zst(&self, argv: &[&str], dest: &Path) -> Res<String> {
         use sha2::{Digest, Sha256};
-        println!("+ {} | zstd > {}", argv.join(" "), dest.display());
-        let mut child = self.cmd(argv, false).stdout(Stdio::piped()).spawn()?;
+        crate::ui::log(&format!("+ {} | zstd > {}", argv.join(" "), dest.display()));
+        let mut child = self.cmd(argv, false).stdout(Stdio::piped()).stderr(crate::ui::err()).spawn()?;
         let mut z = Command::new("zstd").args(["-19", "-T1", "-q", "-f", "-o"]).arg(dest).stdin(Stdio::piped()).spawn()?;
         let (mut src, mut zin) = (child.stdout.take().unwrap(), z.stdin.take().unwrap());
         let (mut h, mut buf) = (Sha256::new(), vec![0u8; 1 << 20]);

@@ -6,6 +6,7 @@ mod fetch;
 mod recipes;
 mod sbom;
 mod toolchain;
+mod ui;
 
 /// buildenv --toolchain F --out DIR [--image I] [--boot DIR] [--only "a b"]
 fn buildenv_cmd(a: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
@@ -27,7 +28,15 @@ fn buildenv_cmd(a: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
-    let a: Vec<String> = std::env::args().skip(1).collect();
+    let mut a: Vec<String> = std::env::args().skip(1).collect();
+    let verbose = a.iter().any(|x| x == "-v" || x == "--verbose") || std::env::var_os("NOS_BUILD_VERBOSE").is_some();
+    a.retain(|x| x != "-v" && x != "--verbose");
+    // Build subcommands log to <out>/nos-build-<cmd>.log and print one line per step; fetch/sbom-bump print directly.
+    if let (Some(cmd), Some(i)) = (a.first(), a.iter().position(|x| x == "--out")) {
+        ui::init(verbose, &format!("{}/nos-build-{}.log", a[i + 1], cmd));
+    } else if a.first().map(String::as_str) == Some("kernel-smoke") {
+        ui::init(verbose, "out/nos-build-kernel-smoke.log");
+    }
     let r = match a.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["fetch"] => fetch::fetch("sbom/toolchain.cdx.json", "cache"),
         ["fetch", sbom] => fetch::fetch(sbom, "cache"),
@@ -42,7 +51,11 @@ fn main() {
         ["sbom-bump", name, ver] => fetch::bump(name, ver),
         _ => Err("usage: nos-build fetch [sbom.json [cache-dir]] | toolchain|verify --out DIR | sbom-bump <name> <version>".into()),
     };
+    if r.is_ok() {
+        ui::end();
+    }
     if let Err(e) = r {
+        ui::fail();
         eprintln!("nos-build: {e}");
         std::process::exit(1);
     }

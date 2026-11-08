@@ -47,7 +47,7 @@ pub fn build(out: &str) -> Res<()> {
     let withsys = format!("--with-sysroot={sysroot}");
     let binutils_flags = ["--disable-nls", "--disable-multilib", "--disable-werror", "--disable-gprofng", "--enable-deterministic-archives"];
 
-    println!("=== stage 1");
+    crate::ui::begin("[1/6] binutils");
     unpack(&s, &sb, "binutils", "binutils-src")?;
     s.run(&["mkdir", "binutils-build"])?;
     s.cwd = "/build/binutils-build".into();
@@ -58,7 +58,7 @@ pub fn build(out: &str) -> Res<()> {
     s.run(&["make", "install"])?;
     s.cwd = "/build".into();
 
-    println!("=== stage 2");
+    crate::ui::begin("[2/6] linux headers");
     unpack(&s, &sb, "linux", "linux-src")?;
     s.run(&["make", "-C", "linux-src", "ARCH=x86_64", &format!("INSTALL_HDR_PATH={sysroot}/usr"), "headers_install"])?;
 
@@ -83,14 +83,14 @@ pub fn build(out: &str) -> Res<()> {
         s.run(&a)
     };
 
-    println!("=== stage 3");
+    crate::ui::begin("[3/6] gcc stage 1");
     in_dir(&mut s, "gcc-stage1")?;
     configure_gcc(&s, &["--enable-languages=c", "--without-headers", "--with-newlib", "--disable-shared", "--disable-threads",
         "--disable-libatomic", "--disable-libgomp", "--disable-libquadmath", "--disable-libssp"])?;
     s.run(&["make", &jf, "all-gcc", "all-target-libgcc"])?;
     s.run(&["make", "install-gcc", "install-target-libgcc"])?;
 
-    println!("=== stage 4");
+    crate::ui::begin("[4/6] musl");
     s.cwd = "/build".into();
     unpack(&s, &sb, "musl", "musl-src")?;
     s.cwd = "/build/musl-src".into();
@@ -98,13 +98,13 @@ pub fn build(out: &str) -> Res<()> {
     s.run(&["make", &jf])?;
     s.run(&["make", "install", &format!("DESTDIR={sysroot}")])?;
 
-    println!("=== stage 5");
+    crate::ui::begin("[5/6] gcc final");
     in_dir(&mut s, "gcc-final")?;
     configure_gcc(&s, &["--enable-languages=c,c++", "--enable-shared", "--enable-threads=posix", "--disable-libsanitizer"])?;
     s.run(&["make", &jf])?;
     s.run(&["make", "install"])?;
 
-    println!("=== stage 6");
+    crate::ui::begin("[6/6] rebuild with musl toolchain (shipped)");
     // Rebuild binutils + gcc as musl-hosted binaries with the toolchain just built, so nothing in the result was compiled
     // by the builder's own gcc/glibc (that is what makes it builder-agnostic).
     let build_triple = s.out(&["gcc", "-dumpmachine"])?;
@@ -150,6 +150,7 @@ pub fn verify(out: &str) -> Res<()> {
     fs::write(t.join("h.cc"), "#include <iostream>\nint main(){std::cout<<\"hi\\n\";}\n")?;
     let (outp, tp) = (out.to_string(), t.to_string_lossy().into_owned());
     let mut s = Session::start(IMAGE, &[(&outp, "/out", true), (&tp, "/t", true)])?;
+    crate::ui::begin("verify toolchain");
     s.run(&["tar", "-xf", "/out/toolchain.tar.zst", "-C", "/"])?;
     let path = format!("{PREFIX}/bin:{}", s.out(&["printenv", "PATH"])?);
     s.env("PATH", &path);
@@ -165,6 +166,7 @@ pub fn verify(out: &str) -> Res<()> {
     let (ldd, _) = s.capture(&["ldd", &format!("{PREFIX}/bin/{TARGET}-gcc")])?;
     check(ldd.lines().all(|l| l.contains("not a dynamic")), "compiler is dynamically linked")?;
     let _ = fs::remove_dir_all(&t);
+    crate::ui::end();
     println!("verify: OK");
     Ok(())
 }

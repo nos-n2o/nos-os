@@ -47,6 +47,8 @@ make kernel-smoke                          # kernel host tools build inside the 
 make sbom-update                           # list newer upstream releases for the SBOM (APPLY=1 to apply)
 ```
 
+Output is terse: one line per component (`[3/21] bash 5.2.32 ... ok 42s`); the full build log is in `out/nos-build-<stage>.log` and is shown on failure. `make <target> V=1` streams it instead.
+
 `out/boot/` then holds `bzImage`, `grubx64.efi`, `initramfs.cpio.zst`, `config`, `System.map`.
 
 To be able to log in over ssh, add public keys to `image/authorized_keys` and optionally a password hash (`mkpasswd -m sha-512`) in the gitignored `image/local/root.hash`, then `make rootfs`. The default image has root locked and no keys: no remote login. Credentials are build inputs and never committed.

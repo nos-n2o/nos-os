@@ -12,6 +12,7 @@ fn session() -> Res<Session> {
 }
 
 fn sha_line(p: &Path) -> Res<String> {
+    crate::ui::end();
     Ok(format!("{}  {}", sbom::sha256_file(p)?, p.file_name().unwrap().to_string_lossy()))
 }
 
@@ -26,6 +27,7 @@ pub fn kernel(out: &str) -> Res<()> {
         ("KCFLAGS", "-ffile-prefix-map=/build/linux=.".into()), ("KAFLAGS", "-ffile-prefix-map=/build/linux=.".into())] {
         s.env(k, &v);
     }
+    crate::ui::begin("kernel: configure");
     s.run(&["rm", "-rf", "/build/linux"])?;
     s.run(&["mkdir", "-p", "/build/linux"])?;
     s.run(&["tar", "-xf", &format!("/cache/{tarball}"), "-C", "/build/linux", "--strip-components=1"])?;
@@ -48,20 +50,20 @@ pub fn kernel(out: &str) -> Res<()> {
     for line in frags.lines() {
         if line.starts_with("CONFIG_") {
             if !has(line) {
-                eprintln!("AUDIT: requested {line} not in final .config (unmet dependency?)");
+                crate::ui::note(&format!("AUDIT: requested {line} not in final .config (unmet dependency?)"));
                 fail = true;
             }
         } else if line.starts_with("# CONFIG_") && line.ends_with(" is not set") {
             let sym = line[2..].split(' ').next().unwrap();
             if on(sym) {
-                eprintln!("AUDIT: {sym} should be off but is on");
+                crate::ui::note(&format!("AUDIT: {sym} should be off but is on"));
                 fail = true;
             }
         }
     }
     for sym in fs::read_to_string("kernel/forbidden.txt")?.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
         if on(&format!("CONFIG_{sym}")) {
-            eprintln!("AUDIT: forbidden CONFIG_{sym} is enabled");
+            crate::ui::note(&format!("AUDIT: forbidden CONFIG_{sym} is enabled"));
             fail = true;
         }
     }
@@ -70,6 +72,7 @@ pub fn kernel(out: &str) -> Res<()> {
     }
 
     let j = std::thread::available_parallelism()?.get().to_string();
+    crate::ui::begin("kernel: build bzImage");
     s.run(&["make", &format!("-j{j}"), "bzImage"])?;
     let o = Path::new(out);
     s.fetch_file("arch/x86/boot/bzImage", &o.join("bzImage"))?;
@@ -88,6 +91,7 @@ pub fn grub(out: &str) -> Res<()> {
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
     s.env("CFLAGS", "-O2 -ffile-prefix-map=/build=."); // host tools (grub-mkimage) static, like everything else
     s.env("LDFLAGS", "--static");
+    crate::ui::begin("grub: build");
     s.run(&["rm", "-rf", "/build/grub"])?;
     s.run(&["mkdir", "-p", "/build/grub", "/tmp/gr"])?;
     s.cwd = "/build/grub".into();
@@ -109,6 +113,7 @@ pub fn grub(out: &str) -> Res<()> {
     s.run(&["mkdir", "-p", "/tmp/md/boot/grub"])?;
     s.run(&["cp", "/src/boot/grub.cfg", "/tmp/md/boot/grub/grub.cfg"])?;
     s.run(&["tar", "--sort=name", &format!("--mtime=@{epoch}"), "--owner=0", "--group=0", "--numeric-owner", "-cf", "/tmp/memdisk.tar", "-C", "/tmp/md", "boot"])?;
+    crate::ui::begin("grub: mkimage");
     s.run(&["/tmp/gr/opt/grub/bin/grub-mkimage", "-O", "x86_64-efi", "-d", "/tmp/gr/opt/grub/lib/grub/x86_64-efi", "-p", "(memdisk)/boot/grub",
         "-m", "/tmp/memdisk.tar", "-o", "/tmp/grubx64.efi",
         "part_gpt", "fat", "normal", "linux", "boot", "configfile", "echo", "test", "search", "search_fs_file", "serial", "terminal", "memdisk", "tar"])?;
@@ -153,6 +158,7 @@ pub fn initramfs(out: &str, creds: &str) -> Res<()> {
     let mut s = session()?;
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
     let w = "/build/rootfs";
+    crate::ui::begin("initramfs: init, gen_init_cpio");
     s.run(&["rm", "-rf", w])?;
     s.run(&["mkdir", "-p", w])?;
 
@@ -171,6 +177,7 @@ pub fn initramfs(out: &str, creds: &str) -> Res<()> {
     let roothash = if roothash.is_empty() { "!" } else { &roothash };
     s.write_file(&format!("{w}/shadow"), &format!("root:{roothash}:20000:0:99999:7:::\nsshd:!:20000:0:99999:7:::\n"), "600")?;
     s.write_file(&format!("{w}/authorized_keys"), &fs::read_to_string(format!("{creds}/authorized_keys"))?, "600")?;
+    crate::ui::begin("initramfs: openssh");
     openssh(&mut s, &format!("{w}/ssh"))?;
 
     let mut l = vec![
@@ -199,9 +206,11 @@ pub fn initramfs(out: &str, creds: &str) -> Res<()> {
 
     // The hash recorded is of the UNcompressed cpio: zstd output varies by version.
     let o = Path::new(out);
+    crate::ui::begin("initramfs: pack");
     let sum = s.stream_hashed_zst(&[&format!("{w}/gic"), "-t", &epoch, &format!("{w}/list")], &o.join("initramfs.cpio.zst"))?;
     let line = format!("{sum}  initramfs.cpio\n");
     fs::write(o.join("initramfs.cpio.sha256"), &line)?;
+    crate::ui::end();
     print!("{line}");
     Ok(())
 }
@@ -211,6 +220,7 @@ pub fn initramfs(out: &str, creds: &str) -> Res<()> {
 pub fn smoke() -> Res<()> {
     let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
     let mut s = session()?;
+    crate::ui::begin("kernel host tools");
     s.run(&["mkdir", "/k"])?;
     s.cwd = "/k".into();
     s.run(&["tar", "-xf", &format!("/cache/{tarball}"), "--strip-components=1"])?;
@@ -227,6 +237,7 @@ pub fn smoke() -> Res<()> {
             return Err(format!("MISSING {f}").into());
         }
     }
+    crate::ui::end();
     println!("kernel-smoke: OK");
     Ok(())
 }
