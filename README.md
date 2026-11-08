@@ -24,12 +24,12 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 ## How it fits together
 
 ```
-sbom/*.cdx.json  ->  make toolchain      musl GCC + binutils, built twice so no builder binary ships
-                 ->  make buildenv       kernel build deps (bash, make, perl, openssl, libelf, ...)  pass A, in Debian
-                 ->  make buildenv-b     same deps rebuilt inside a FROM scratch image               pass B (shipped)
-                 ->  make image          nos-os-buildenv: toolchain + pass B, nothing else
-                 ->  make boot           kernel + GRUB + initramfs (init, sshd, bash), offline in that image
-                 ->  make boot-test      boots them under QEMU/OVMF on the host and logs in
+sbom/*.cdx.json  ->  nos-build toolchain      musl GCC + binutils, built twice so no builder binary ships
+                 ->  nos-build buildenv       kernel build deps (bash, make, perl, openssl, libelf, ...)  pass A, in Debian
+                 ->  nos-build buildenv-b     same deps rebuilt inside a FROM scratch image               pass B (shipped)
+                 ->  nos-build image          nos-os-buildenv: toolchain + pass B, nothing else
+                 ->  nos-build boot           kernel + GRUB + initramfs (init, sshd, bash), offline in that image
+                 ->  nos-build boot-test      boots them under QEMU/OVMF on the host and logs in
 ```
 
 - **SBOM is the input.** `sbom/toolchain.cdx.json`, `buildenv.cdx.json`, `boot.cdx.json`, `rootfs.cdx.json` (CycloneDX) list every upstream component with version, URL and SHA-256. The build refuses any file whose hash differs, so what is audited is what is built.
@@ -38,21 +38,25 @@ sbom/*.cdx.json  ->  make toolchain      musl GCC + binutils, built twice so no 
 
 ## Quick start
 
-Host needs: `docker`, `make`, `cargo` (builds the host-side driver `tools/nos-build`), `curl`, `zstd`, `tar`. For `boot-test` also: `qemu-system-x86_64`, OVMF, KVM, `mtools`, `sgdisk`, `ssh`, `mkpasswd`, `dosfstools`. Output goes to `out/` (override with `OUT=`).
+Host needs: `docker`, `cargo` (builds the one binary, `nos-build`), `curl`, `zstd`, `tar`. For `boot-test` also: `qemu-system-x86_64`, OVMF, KVM, `mtools`, `sgdisk`, `ssh`, `mkpasswd`, `dosfstools`. Output goes to `out/` (override with `--out DIR`).
 
 ```
-make all                                   # whole build, ~1-2 h of compiling -> out/boot/ (+ SHA256SUMS)
-make boot-test                             # boots it in QEMU, serial + ssh logins
-make kernel-smoke                          # kernel host tools build inside the shipped image
-make repro                                 # toolchain built twice (bookworm, trixie builders): hashes must match
-make sbom-update                           # list newer upstream releases for the SBOM (APPLY=1 to apply)
+cargo build --release                      # the one binary; it drives the whole workflow (no Makefile, no scripts)
+alias nos-build=target/release/nos-build   # or: cargo run --release -- <command>
+
+nos-build all                              # whole build, ~1-2 h of compiling -> out/boot/ (+ SHA256SUMS)
+nos-build boot-test                        # boots it in QEMU, serial + ssh logins
+nos-build kernel-smoke                     # kernel host tools build inside the shipped image
+nos-build repro                            # toolchain built twice (bookworm, trixie builders): hashes must match
+nos-build sbom-update                      # list newer upstream releases for the SBOM (--apply to apply)
+nos-build                                  # all commands
 ```
 
-Output is terse: one line per component (`[3/21] bash 5.2.32 ... ok 42s`); the full build log is in `out/nos-build-<stage>.log` and is shown on failure. `make <target> V=1` streams it instead.
+Output is terse: one line per component (`[3/21] bash 5.2.32 ... ok 42s`); the full build log is in `out/nos-build-<stage>.log` and is shown on failure. `-v` streams it instead.
 
 `out/boot/` then holds `bzImage`, `grubx64.efi`, `initramfs.cpio.zst`, `config`, `System.map`.
 
-To be able to log in over ssh, add public keys to `image/authorized_keys` and optionally a password hash (`mkpasswd -m sha-512`) in the gitignored `image/local/root.hash`, then `make rootfs`. The default image has root locked and no keys: no remote login. Credentials are build inputs and never committed.
+To be able to log in over ssh, add public keys to `image/authorized_keys` and optionally a password hash (`mkpasswd -m sha-512`) in the gitignored `image/local/root.hash`, then `nos-build initramfs`. The default image has root locked and no keys: no remote login. Credentials are build inputs and never committed.
 
 ## What is in the image
 
@@ -92,7 +96,7 @@ Things that broke reproducibility on the way, now fixed (worth knowing if you ad
 
 ```
 sbom/        CycloneDX lists of every upstream input (the source of truth)
-tools/nos-build/  host-side Rust build driver (every stage; recipes in src/recipes.rs)
+src/ vendor/  nos-build: the one Rust binary that drives the whole workflow (recipes in src/recipes.rs)
 docker/      builder (Debian, pinned by digest + apt snapshot) and the FROM scratch image
 kernel/      config fragments and the forbidden-option list
 boot/        GRUB config embedded in grubx64.efi
@@ -109,7 +113,7 @@ docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 - Verify upstream signatures for every SBOM component ([#1](https://github.com/nos-n2o/nos-os/issues/1)).
 - Persistence (config, logs, ssh host key), an installable disk image / ESP layout, Secure Boot signing.
 - Decide on GCC-plugin hardening vs the static toolchain; real NIC drivers per target hardware.
-- Pin the trixie base image by digest if `make repro` becomes CI.
+- Pin the trixie base image by digest if `nos-build repro` becomes CI.
 
 ## Documentation
 

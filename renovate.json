@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [],
-  "enabledManagers": ["custom.jsonata", "custom.regex", "dockerfile", "github-actions"],
+  "enabledManagers": ["custom.jsonata", "dockerfile", "github-actions"],
   "labels": ["sbom", "dependencies"],
   "automerge": false,
   "prConcurrentLimit": 5,
@@ -26,12 +26,6 @@
         "components[properties[name='nos-os:datasource']].{ \"depName\": name, \"currentValue\": version, \"datasource\": properties[name='nos-os:datasource'].value, \"packageName\": properties[name='nos-os:package'].value }"
       ],
       "versioningTemplate": "loose"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/^Makefile$/"],
-      "matchStrings": ["BASE\\s*\\?=\\s*(?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
-      "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [

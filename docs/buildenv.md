@@ -10,17 +10,17 @@ Everything the Linux kernel's build needs on the host side, built from source wi
 - Deliberately absent (add when a kernel config needs it): kmod, pahole/BTF, cpio, python, rsync, ncurses, GCC plugins, readline in bash.
 
 ## How it is built
-- **Pass A** (`make buildenv`): runs in the Debian builder, compiled by the toolchain. Debian shell/coreutils drive configure.
-- **Pass B** (`make buildenv-b`): rebuilds everything inside a `FROM scratch` image (toolchain + pass A at `/opt/nos-bootstrap`), so no distro tool shapes the shipped bytes.
-- `make image`: stages toolchain + pass-B buildenv into `nos-os-buildenv`.
-- `make kernel-smoke`: inside that image, offline, builds the kernel's host tools (`defconfig`, kconfig, objtool, sign-file). This is not a kernel build.
+- **Pass A** (`nos-build buildenv`): runs in the Debian builder, compiled by the toolchain. Debian shell/coreutils drive configure.
+- **Pass B** (`nos-build buildenv-b`): rebuilds everything inside a `FROM scratch` image (toolchain + pass A at `/opt/nos-bootstrap`), so no distro tool shapes the shipped bytes.
+- `nos-build image`: stages toolchain + pass-B buildenv into `nos-os-buildenv`.
+- `nos-build kernel-smoke`: inside that image, offline, builds the kernel's host tools (`defconfig`, kconfig, objtool, sign-file). This is not a kernel build.
 
 ## Commands
-- `make toolchain` then `make buildenv OUT=out/a`, `make buildenv-b OUT=out/a`, `make image OUT=out/a`, `make kernel-smoke`.
-- Dev loop: `make buildenv ONLY="perl elfutils" OUT=out/a` rebuilds just those on top of the existing tarball.
+- `nos-build toolchain --out out/a`, then `buildenv`, `buildenv-b` and `image` (each with `--out out/a`), then `kernel-smoke`.
+- Dev loop: `nos-build buildenv --out out/a --only "perl elfutils"` rebuilds just those on top of the existing tarball.
 
 ## Add or bump a component
-- Add/edit its entry in the SBOM (version, URL, SHA-256, order); edit `tools/nos-build/src/recipes.rs` only if the default `./configure && make && make install` needs flags (`flags()`) or a custom build.
+- Add/edit its entry in the SBOM (version, URL, SHA-256, order); edit `src/recipes.rs` only if the default `./configure && make && make install` needs flags (`flags()`) or a custom build.
 - Watch for builder detection leaking into binaries (`tar` baked in `lbzip2`; perl records host and date). Pin it in the recipe.
 
 ## Reproducibility

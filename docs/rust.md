@@ -13,5 +13,8 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
 - **Pass B in the `FROM scratch` image** then builds rustc 1.91 .. 1.99 with a `x86_64-unknown-linux-musl` host, each by the previous one, using our musl toolchain; only the final 1.99.0 (`rustc`, `cargo`, musl `rust-std`) is installed in `/opt/rust`. If 1.91 cannot be built for a musl host by a glibc 1.90 stage0, the fallback is to carry the glibc chain to 1.99.0 and rebuild once for musl.
 - Open: whether the 1.90-era std builds for musl with the cross-built stage0 (to be answered by the first real build); reproducibility needs remap flags and a rebuild comparison.
 
+## Status
+- Phase 1 is done: `nos-build` (repo root, `cargo build --release`) is the only entry point; no Makefile and no build scripts. Every artifact hash was reproduced (docs/boot.md).
+
 ## Next
-- Phase 1 (`nos-build` Rust driver replacing the shell scripts) comes first and must keep every current artifact hash; then `sbom/rust.cdx.json` and `nos-build rust`.
+- `sbom/rust.cdx.json` and a `nos-build rust` command (the mrustc chain), then the aws-lc-rs smoke build.

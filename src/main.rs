@@ -1,0 +1,100 @@
+//! nos-build: host-side build driver. Orchestrates from outside the containers; nothing of it goes into an image.
+mod boot;
+mod bootest;
+mod buildenv;
+mod docker;
+mod fetch;
+mod image;
+mod recipes;
+mod sbom;
+mod toolchain;
+mod ui;
+
+use sbom::Res;
+
+const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the repo root; -v streams the full build output)
+  all         [--out D] [--creds C]            whole build, in order (everything below); boot-test is separate
+  builder                                      the Debian bootstrap image
+  toolchain   [--out D]                        musl GCC (builds the builder first)
+  verify      [--out D]                        compile static C/C++ with the toolchain, check no dynamic deps
+  buildenv    [--out D] [--only \"a b\"]         pass A, in the Debian builder (builds the builder first)
+  buildenv-b  [--out D] [--bout D]             pass B, in a FROM scratch image
+  image       [--out D] [--bout D]             the shipped nos-os-buildenv image
+  kernel | grub | initramfs [--out D] [--creds C]   offline in nos-os-buildenv, into <out>/boot
+  boot        [--out D] [--creds C]            kernel + grub + initramfs + SHA256SUMS
+  boot-test   [--out D]                        QEMU/OVMF boot and login test (needs host qemu, OVMF, mtools, ...)
+  kernel-smoke                                 kernel host tools build inside the shipped image
+  repro                                        toolchain built under bookworm and trixie: hashes must match
+  sbom-update [--apply] [--only NAME]          list (or apply) newer upstream releases of the SBOM components
+  fetch [sbom [dir]] | sbom-bump <name> <version>
+Defaults: --out out, --creds image. --base/--suite override the builder image pinned in docker/builder.Dockerfile.";
+
+fn opt<'a>(a: &'a [String], k: &str) -> Option<&'a str> {
+    a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).map(String::as_str)
+}
+
+fn dispatch(a: &[String]) -> Res<()> {
+    let out = opt(a, "--out").unwrap_or("out");
+    let bout = opt(a, "--bout").map(String::from).unwrap_or(format!("{out}/passB"));
+    let creds = opt(a, "--creds").unwrap_or("image");
+    let (base, suite) = (opt(a, "--base"), opt(a, "--suite"));
+    let boot_dir = format!("{out}/boot");
+    match a[0].as_str() {
+        "fetch" => fetch::fetch(a.get(1).map_or("sbom/toolchain.cdx.json", |s| s), a.get(2).map_or("cache", |s| s)),
+        "sbom-bump" => fetch::bump(a.get(1).ok_or(USAGE)?, a.get(2).ok_or(USAGE)?),
+        "sbom-update" => image::sbom_update(out, a.iter().any(|x| x == "--apply"), opt(a, "--only")),
+        "all" => image::all(out, base, suite, creds),
+        "builder" => image::builder(base, suite),
+        "toolchain" => image::builder(base, suite).and_then(|_| toolchain::build(out)),
+        "verify" => toolchain::verify(out),
+        "buildenv" => {
+            image::builder(base, suite)?;
+            buildenv::build(&buildenv::Opts {
+                image: "nos-os-builder".into(),
+                toolchain: format!("{out}/toolchain.tar.zst"),
+                out: out.into(),
+                boot: None,
+                only: opt(a, "--only").map(|v| v.split_whitespace().map(String::from).collect()).unwrap_or_default(),
+            })
+        }
+        "buildenv-b" => image::buildenv_b(out, &bout),
+        "image" => image::image(out, &bout),
+        "kernel" => boot::kernel(&boot_dir),
+        "grub" => boot::grub(&boot_dir),
+        "initramfs" => boot::initramfs(&boot_dir, creds),
+        "boot" => image::boot(out, creds),
+        "boot-test" => bootest::run_test(&boot_dir),
+        "kernel-smoke" => boot::smoke(),
+        "repro" => image::repro(base, suite),
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn main() {
+    // ssh asks this binary for the password (SSH_ASKPASS) in boot-test, so no helper script is needed.
+    if let Ok(pw) = std::env::var("NOS_ASKPASS_PW") {
+        println!("{pw}");
+        return;
+    }
+    let mut a: Vec<String> = std::env::args().skip(1).collect();
+    let verbose = a.iter().any(|x| x == "-v" || x == "--verbose") || std::env::var_os("NOS_BUILD_VERBOSE").is_some();
+    a.retain(|x| x != "-v" && x != "--verbose");
+    if a.is_empty() {
+        eprintln!("{USAGE}");
+        std::process::exit(2);
+    }
+    // Build commands log to <out>/nos-build-<cmd>.log and print one line per step; fetch/sbom-bump print directly.
+    if !matches!(a[0].as_str(), "fetch" | "sbom-bump") {
+        let dir = opt(&a, "--out").unwrap_or("out");
+        ui::init(verbose, &format!("{dir}/nos-build-{}.log", a[0]));
+    }
+    let r = dispatch(&a);
+    if r.is_ok() {
+        ui::end();
+    }
+    if let Err(e) = r {
+        ui::fail();
+        eprintln!("nos-build: {e}");
+        std::process::exit(1);
+    }
+}

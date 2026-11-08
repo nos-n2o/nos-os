@@ -1,6 +1,6 @@
 # Boot artifacts
 
-`make kernel grub boot` (after `make toolchain buildenv buildenv-b image`) writes `out/<OUT>/boot/`: `bzImage`, `System.map`, `config`, `grubx64.efi`, `SHA256SUMS`.
+`nos-build boot` (after `toolchain`, `buildenv`, `buildenv-b` and `image`) writes `out/<OUT>/boot/`: `bzImage`, `System.map`, `config`, `grubx64.efi`, `SHA256SUMS`.
 
 ## GRUB
 - GRUB 2.12 for `x86_64-efi` only (`sbom/boot.cdx.json`), built by `nos-build grub`. One self-contained `grubx64.efi`: `grub-mkimage` with an explicit module list (`part_gpt fat normal linux boot configfile echo test search search_fs_file serial terminal memdisk tar`) and `boot/grub.cfg` embedded in a memdisk. No `/boot/grub` module directory ships.
@@ -23,7 +23,7 @@
 - All five were rebuilt and matched. Cross-chain (bookworm vs trixie) equality was checked for the initramfs on this config, and for the kernel and GRUB on the config before the userspace options were added; the toolchain and buildenv inputs are identical across chains, so the same result is expected.
 
 ## Booted
-- `make boot-test` boots these artifacts with the initramfs under OVMF in QEMU (see `docs/rootfs.md`): GRUB, kernel, init, serial login, ssh.
+- `nos-build boot-test` boots these artifacts with the initramfs under OVMF in QEMU (see `docs/rootfs.md`): GRUB, kernel, init, serial login, ssh.
 
 ## Not done yet
 - No installable disk image or ESP layout (the test builds a throwaway one), no Secure Boot signing, no persistence.

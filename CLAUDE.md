@@ -11,11 +11,11 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 - Mark deliberate corner-cuts with `ponytail:` comments naming the ceiling.
 
 ## Layout
-- `sbom/*.cdx.json` are the only lists of what gets built (toolchain, buildenv, boot, rootfs). `tools/nos-build` (Rust) drives every stage; per-component flags are in `src/recipes.rs`.
-- Chain: `make toolchain` -> `buildenv` (pass A) -> `buildenv-b` (pass B, FROM scratch) -> `image` -> `kernel grub rootfs boot` -> `boot-test` (host: QEMU/OVMF). Details in `docs/toolchain.md`, `docs/buildenv.md`, `docs/kernel.md`, `docs/boot.md`, `docs/init.md`, `docs/rootfs.md`.
+- `sbom/*.cdx.json` are the only lists of what gets built (toolchain, buildenv, boot, rootfs). `src/` (Rust) drives every stage; per-component flags are in `src/recipes.rs`.
+- Chain (all `nos-build <command>`, run from the repo root): `toolchain` -> `buildenv` (pass A) -> `buildenv-b` (pass B, FROM scratch) -> `image` -> `boot` (kernel, grub, initramfs) -> `boot-test` (host: QEMU/OVMF). Details in `docs/toolchain.md`, `docs/buildenv.md`, `docs/kernel.md`, `docs/boot.md`, `docs/init.md`, `docs/rootfs.md`.
 - Credentials (ssh keys, root hash) are build inputs under `image/` / `image/local/` (gitignored), never committed. The bring-up serial shell and root ssh are temporary: `nos` becomes the login program.
-- Each SBOM component has `nos-os:datasource`/`nos-os:package` (or `nos-os:frozen`) properties that Renovate reads (`renovate.json`, `docs/sbom-updates.md`); `make sbom-update` checks locally, `nos-build sbom-bump` rewrites version/URL/hash. New component: add those properties.
-- `tools/nos-build` (Rust, host-side, vendored deps) is the whole build: no bash/shell scripts. It orchestrates from outside the containers (`docker exec` argv, nothing copied in), is never part of an image, and the Makefile is one `nos-build` call per target. Every stage must keep the artifact hashes (docs/boot.md, README). Output is terse (log in `out/nos-build-*.log`, `V=1` streams). Plan: docs/rust.md.
+- Each SBOM component has `nos-os:datasource`/`nos-os:package` (or `nos-os:frozen`) properties that Renovate reads (`renovate.json`, `docs/sbom-updates.md`); `nos-build sbom-update` checks locally, `nos-build sbom-bump` rewrites version/URL/hash. New component: add those properties.
+- `nos-build` (this repo's one Rust binary: `src/`, vendored deps in `vendor/`, `cargo build --release`) is the whole build and the only entry point: no Makefile, no bash/shell scripts. It orchestrates from outside the containers (`docker exec` argv, nothing copied in) and is never part of an image. Every stage must keep the artifact hashes (docs/boot.md, README). Output is terse (log in `out/nos-build-*.log`, `-v` streams). Plan: docs/rust.md.
 - Hashes in the SBOMs are trust-on-first-use until issue #1 lands.
 - Build helpers that run during a build must be linked statically (`--static`); builder detection leaking into binaries breaks reproducibility, so pin it in the recipe.
 
