@@ -1,0 +1,235 @@
+//! Host-side boot test (was tools/boot-test.sh): throwaway ESP disk -> OVMF -> GRUB -> kernel -> init; serial login; ssh by key and password.
+//! Two boots: (1) no network config: ssh must NOT be reachable; (2) nos.ip= on the cmdline: ssh works.
+//! Needs qemu-system-x86_64, OVMF, mtools, dosfstools, sgdisk, KVM, ssh, ssh-keygen, mkpasswd, docker (builds a test rootfs with throwaway credentials).
+use crate::{boot, sbom::Res, ui};
+use std::{
+    fs,
+    io::Write,
+    os::unix::{fs::FileExt, net::UnixStream},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    thread::sleep,
+    time::Duration,
+};
+
+const OVMF: &str = "/usr/share/edk2/ovmf/OVMF_CODE.fd";
+const VARS: &str = "/usr/share/edk2/ovmf/OVMF_VARS.fd";
+type E = Box<dyn std::error::Error>;
+
+struct T {
+    dir: PathBuf,
+    boot: PathBuf,
+    initrd: PathBuf,
+    port: String,
+    qemu: Option<Child>,
+}
+
+impl Drop for T {
+    fn drop(&mut self) {
+        if let Some(q) = self.qemu.as_mut() {
+            let _ = q.kill();
+            let _ = q.wait();
+        }
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn pass(msg: &str) {
+    ui::end();
+    println!("PASS: {msg}");
+}
+
+fn run(c: &mut Command) -> Res<()> {
+    let n = c.get_program().to_string_lossy().into_owned();
+    if c.stdout(Stdio::null()).stderr(Stdio::null()).status()?.success() { Ok(()) } else { Err(format!("{n} failed").into()) }
+}
+
+/// `bash-5.2#` style prompt: "bash-", digits and dots, then '#'.
+fn has_prompt(l: &str) -> bool {
+    l.match_indices("bash-").any(|(i, _)| {
+        let r = &l[i + 5..];
+        let n = r.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(0);
+        n > 0 && r[n..].starts_with('#')
+    })
+}
+
+impl T {
+    fn serial(&self) -> String {
+        String::from_utf8_lossy(&fs::read(self.dir.join("serial.log")).unwrap_or_default()).into_owned()
+    }
+
+    fn waitfor(&self, f: impl Fn(&str) -> bool, secs: u32) -> bool {
+        for _ in 0..secs * 5 {
+            if f(&self.serial()) {
+                return true;
+            }
+            sleep(Duration::from_millis(200));
+        }
+        false
+    }
+
+    fn fail(&self, msg: &str) -> E {
+        ui::end();
+        println!("FAIL: {msg}\n--- serial log tail ---");
+        let s = self.serial();
+        let l: Vec<&str> = s.lines().collect();
+        for x in &l[l.len().saturating_sub(30)..] {
+            println!("{x}");
+        }
+        msg.into()
+    }
+
+    /// Type into the guest console; stay connected a moment, QEMU drops unread input on close.
+    fn serial_send(&self, text: &str) -> Res<()> {
+        let mut s = UnixStream::connect(self.dir.join("ser.sock"))?;
+        s.write_all(text.as_bytes())?;
+        sleep(Duration::from_millis(1500));
+        Ok(())
+    }
+
+    /// (success, stdout) of an ssh to the guest; `env` sets the askpass for password logins.
+    fn ssh(&self, opts: &[&str], cmd: Option<&str>, env: &[(&str, &str)]) -> (bool, String) {
+        let mut c = Command::new("ssh");
+        c.args(["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=5", "-p", &self.port]).args(opts).arg("root@127.0.0.1");
+        c.envs(env.iter().copied()).stdin(Stdio::null()).stderr(Stdio::null());
+        if let Some(x) = cmd {
+            c.arg(x);
+        }
+        match c.output() {
+            Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).trim().to_string()),
+            Err(_) => (false, String::new()),
+        }
+    }
+
+    fn key(&self) -> String {
+        self.dir.join("creds/id").to_string_lossy().into_owned()
+    }
+
+    fn pw(&self, pw: &str) -> String {
+        let me = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        let env = [("SSH_ASKPASS", me.as_str()), ("SSH_ASKPASS_REQUIRE", "force"), ("NOS_ASKPASS_PW", pw)];
+        self.ssh(&["-o", "PreferredAuthentications=password", "-o", "PubkeyAuthentication=no", "-o", "NumberOfPasswordPrompts=1"], Some("echo PW-$((6*7))"), &env).1
+    }
+
+    fn boot_vm(&mut self, extra: &str) -> Res<()> {
+        let d = &self.dir;
+        let p = |n: &str| d.join(n).to_string_lossy().into_owned();
+        for f in ["serial.log", "ser.sock"] {
+            let _ = fs::remove_file(d.join(f));
+        }
+        let esp = p("esp.img");
+        fs::File::create(&esp)?.set_len(60 << 20)?;
+        run(Command::new("mkfs.fat").args(["-F", "32", "-n", "NOSESP", &esp]))?;
+        run(Command::new("mmd").args(["-i", &esp, "::/EFI", "::/EFI/BOOT"]))?;
+        run(Command::new("mcopy").args(["-i", &esp]).arg(self.boot.join("grubx64.efi")).arg("::/EFI/BOOT/BOOTX64.EFI"))?;
+        run(Command::new("mcopy").args(["-i", &esp]).arg(self.boot.join("bzImage")).arg(&self.initrd).arg("::/"))?;
+        if !extra.is_empty() {
+            fs::write(d.join("cmdline.cfg"), format!("set extra=\"{extra}\"\n"))?;
+            run(Command::new("mcopy").args(["-i", &esp, &p("cmdline.cfg"), "::/"]))?;
+        }
+        let disk = p("disk.img");
+        fs::File::create(&disk)?.set_len(64 << 20)?;
+        run(Command::new("sgdisk").args(["-o", "-n1:2048:+60M", "-t1:ef00", &disk]))?;
+        fs::OpenOptions::new().write(true).open(&disk)?.write_all_at(&fs::read(&esp)?, 2048 * 512)?;
+        fs::copy(VARS, p("vars.fd"))?;
+        let q = Command::new("qemu-system-x86_64")
+            .args(["-machine", "q35", "-enable-kvm", "-cpu", "host", "-m", "512", "-display", "none", "-no-reboot"])
+            .args(["-drive", &format!("if=pflash,format=raw,readonly=on,file={OVMF}"), "-drive", &format!("if=pflash,format=raw,file={}", p("vars.fd"))])
+            .args(["-drive", &format!("if=none,id=d0,format=raw,file={disk}"), "-device", "virtio-blk-pci,drive=d0"])
+            .args(["-netdev", &format!("user,id=n0,hostfwd=tcp:127.0.0.1:{}-:22", self.port), "-device", "virtio-net-pci,netdev=n0", "-device", "virtio-rng-pci"])
+            .args(["-chardev", &format!("socket,id=s0,path={},server=on,wait=off,logfile={}", p("ser.sock"), p("serial.log")), "-serial", "chardev:s0"])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+        self.qemu = Some(q);
+        if !self.waitfor(|l| l.contains("Linux version") || l.contains("Booting"), 60) {
+            return Err(self.fail("no kernel output on serial"));
+        }
+        if !self.waitfor(|l| l.contains("nos-init: ready"), 60) {
+            return Err(self.fail("init never became ready"));
+        }
+        if !self.waitfor(has_prompt, 30) {
+            return Err(self.fail("no bash prompt on serial"));
+        }
+        Ok(())
+    }
+
+    fn poweroff(&mut self) -> Res<()> {
+        self.serial_send("kill -USR2 1\n")?;
+        for _ in 0..100 {
+            if self.qemu.as_mut().unwrap().try_wait()?.is_some() {
+                self.qemu = None;
+                return Ok(());
+            }
+            sleep(Duration::from_millis(200));
+        }
+        Err(self.fail("poweroff via SIGUSR2 did not stop the VM"))
+    }
+}
+
+/// `boot_dir` holds bzImage and grubx64.efi.
+pub fn run_test(boot_dir: &str) -> Res<()> {
+    let dir = std::env::temp_dir().join(format!("nos-boot-test-{}", std::process::id()));
+    fs::create_dir_all(dir.join("creds"))?;
+    let mut t = T {
+        boot: fs::canonicalize(boot_dir)?,
+        initrd: dir.join("rootfs/initramfs.cpio.zst"),
+        port: std::env::var("SSHPORT").unwrap_or_else(|_| "2222".into()),
+        qemu: None,
+        dir,
+    };
+
+    // Throwaway credentials and a test rootfs that trusts them (never touches image/ or git)
+    ui::begin("test credentials and rootfs");
+    let c = t.dir.join("creds");
+    run(Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(c.join("id")))?;
+    fs::copy(c.join("id.pub"), c.join("authorized_keys"))?;
+    let hash = Command::new("mkpasswd").args(["-m", "sha-512", "-S", "saltsalt12345678", "testpw"]).output()?;
+    fs::write(c.join("root.hash"), hash.stdout)?;
+    boot::initramfs(&t.dir.join("rootfs").to_string_lossy(), &c.to_string_lossy())?;
+
+    println!("== boot 1: default cmdline (no network config)");
+    t.boot_vm("")?;
+    pass("GRUB -> kernel -> init -> login program on ttyS0");
+    t.serial_send("echo SERIAL-$((6*7))\n")?;
+    if !t.waitfor(|l| l.lines().any(|x| x.starts_with("SERIAL-42")), 10) {
+        return Err(t.fail("serial command did not run"));
+    }
+    pass("serial login runs commands");
+    if t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("true"), &[]).0 {
+        return Err(t.fail("ssh reachable although no IP was configured"));
+    }
+    pass("ssh not reachable without nos.ip=");
+    t.poweroff()?;
+    pass("poweroff (SIGUSR2) stops the VM");
+
+    println!("== boot 2: nos.ip=10.0.2.15/24");
+    t.boot_vm("nos.ip=10.0.2.15/24")?;
+    let mut ok = false;
+    for _ in 0..60 {
+        let (s, out) = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("echo SSH-$((6*7))"), &[]);
+        if s && out == "SSH-42" {
+            ok = true;
+            break;
+        }
+        sleep(Duration::from_secs(1));
+    }
+    if !ok {
+        return Err(t.fail("ssh key login failed"));
+    }
+    pass("ssh public key login");
+    if t.pw("testpw") != "PW-42" {
+        return Err(t.fail("ssh password login failed"));
+    }
+    pass("ssh password login");
+    if t.pw("wrong") == "PW-42" {
+        return Err(t.fail("wrong password accepted"));
+    }
+    pass("wrong password rejected");
+    if t.ssh(&["-o", "BatchMode=yes", "-i", &t.key(), "-W", "127.0.0.1:22"], None, &[]).0 {
+        return Err(t.fail("tcp forwarding allowed"));
+    }
+    pass("tcp forwarding refused by sshd config");
+    t.poweroff()?;
+    pass("poweroff stops the VM");
+    println!("boot-test: OK");
+    Ok(())
+}

@@ -4,7 +4,7 @@ use std::{fs, path::Path, process::Command};
 /// Download with the host's curl (no TLS stack in the driver); refuse any file whose SHA-256 differs.
 fn download(url: &str, to: &Path) -> Res<()> {
     let part = to.with_extension("part");
-    let ok = Command::new("curl").args(["-fsSL", "--retry", "3", "-o"]).arg(&part).arg(url).status()?.success();
+    let ok = Command::new("curl").args(["-fsSL", "--retry", "3", "-o"]).arg(&part).arg(url).stdout(crate::ui::out()).stderr(crate::ui::err()).status()?.success();
     if !ok {
         let _ = fs::remove_file(&part);
         return Err(format!("download failed: {url}").into());
@@ -25,7 +25,7 @@ pub fn fetch(sbom_path: &str, dir: &str) -> Res<()> {
             let _ = fs::remove_file(&f);
             return Err(format!("HASH MISMATCH: {}", f.display()).into());
         }
-        println!("ok {}", f.display());
+        crate::ui::log(&format!("ok {}", f.display()));
     }
     Ok(())
 }
@@ -58,4 +58,26 @@ pub fn bump(name: &str, new: &str) -> Res<()> {
         return Ok(());
     }
     Err(format!("no component {name} in sbom/").into())
+}
+
+/// Read Renovate's local-mode report: print and save "<name> <current> <new...>" per available update; with `apply`, bump
+/// each (or only `only`) to its first newer version. Replaces the jq + shell loop of `make sbom-update`.
+pub fn updates(report: &str, out: &str, apply: bool, only: Option<&str>) -> Res<()> {
+    let doc: serde_json::Value = serde_json::from_slice(&fs::read(report)?)?;
+    let mut lines = vec![];
+    let repo = doc["repositories"].as_object().and_then(|m| m.values().next()).ok_or("no repository in report")?;
+    for d in repo["packageFiles"]["jsonata"].as_array().into_iter().flatten().flat_map(|f| f["deps"].as_array().into_iter().flatten()) {
+        let new: Vec<&str> = d["updates"].as_array().into_iter().flatten().filter_map(|u| u["newValue"].as_str()).collect();
+        if !new.is_empty() {
+            lines.push((d["depName"].as_str().unwrap_or("?").to_string(), format!("{} {} {}", d["depName"].as_str().unwrap_or("?"), d["currentValue"].as_str().unwrap_or("?"), new.join(" ")), new[0].to_string()));
+        }
+    }
+    fs::write(Path::new(out).join("sbom-updates.txt"), lines.iter().map(|l| format!("{}\n", l.1)).collect::<String>())?;
+    for (name, line, first) in &lines {
+        println!("{line}");
+        if apply && only.is_none_or(|o| o == name) {
+            bump(name, first)?;
+        }
+    }
+    Ok(())
 }

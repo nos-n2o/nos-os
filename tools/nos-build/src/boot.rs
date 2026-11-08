@@ -17,7 +17,8 @@ fn sha_line(p: &Path) -> Res<String> {
 }
 
 pub fn kernel(out: &str) -> Res<()> {
-    let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
+    crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
+        let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
     fs::create_dir_all(out)?;
     let mut s = session()?;
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
@@ -85,7 +86,8 @@ pub fn kernel(out: &str) -> Res<()> {
 }
 
 pub fn grub(out: &str) -> Res<()> {
-    let tarball = sbom::tarball("sbom/boot.cdx.json", "grub")?;
+    crate::fetch::fetch("sbom/boot.cdx.json", "cache")?;
+        let tarball = sbom::tarball("sbom/boot.cdx.json", "grub")?;
     fs::create_dir_all(out)?;
     let mut s = session()?;
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
@@ -153,7 +155,9 @@ fn openssh(s: &mut Session, dest: &str) -> Res<()> {
 /// Deterministic initramfs (the kernel's gen_init_cpio, fixed mtime). Credentials are build inputs, never in git:
 /// <creds>/authorized_keys (public keys) and optional <creds>/root.hash (sha512-crypt). Default is image/ (empty keys, root locked).
 pub fn initramfs(out: &str, creds: &str) -> Res<()> {
-    let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
+    crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
+    crate::fetch::fetch("sbom/rootfs.cdx.json", "cache")?;
+        let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
     fs::create_dir_all(out)?;
     let mut s = session()?;
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
@@ -218,7 +222,8 @@ pub fn initramfs(out: &str, creds: &str) -> Res<()> {
 /// Kernel host tools (kconfig, objtool, sign-file) build inside the shipped image, offline: proves flex, bison, bc, perl, openssl, libelf
 /// and the shell tools are enough for kbuild.
 pub fn smoke() -> Res<()> {
-    let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
+    crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
+        let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
     let mut s = session()?;
     crate::ui::begin("kernel host tools");
     s.run(&["mkdir", "/k"])?;

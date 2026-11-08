@@ -38,12 +38,13 @@ sbom/*.cdx.json  ->  make toolchain      musl GCC + binutils, built twice so no 
 
 ## Quick start
 
-Host needs: `docker`, `make`, `cargo` (builds the host-side driver `tools/nos-build`), `jq`, `curl`, `zstd`, `tar`. For `boot-test` also: `qemu-system-x86_64`, OVMF, KVM, `mtools`, `sgdisk`, `ssh`, `mkpasswd`, `python3`. Output goes to `out/` (override with `OUT=`).
+Host needs: `docker`, `make`, `cargo` (builds the host-side driver `tools/nos-build`), `curl`, `zstd`, `tar`. For `boot-test` also: `qemu-system-x86_64`, OVMF, KVM, `mtools`, `sgdisk`, `ssh`, `mkpasswd`, `dosfstools`. Output goes to `out/` (override with `OUT=`).
 
 ```
 make all                                   # whole build, ~1-2 h of compiling -> out/boot/ (+ SHA256SUMS)
 make boot-test                             # boots it in QEMU, serial + ssh logins
 make kernel-smoke                          # kernel host tools build inside the shipped image
+make repro                                 # toolchain built twice (bookworm, trixie builders): hashes must match
 make sbom-update                           # list newer upstream releases for the SBOM (APPLY=1 to apply)
 ```
 
@@ -97,7 +98,6 @@ kernel/      config fragments and the forbidden-option list
 boot/        GRUB config embedded in grubx64.efi
 init/        PID 1
 image/       files that go into the rootfs (passwd, sshd_config, ...) and credential inputs
-tools/boot-test.sh  host-side boot test
 docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 .claude/     issue-driven agent workflow (/issue); see CLAUDE.md
 ```

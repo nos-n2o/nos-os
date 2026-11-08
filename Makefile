@@ -3,7 +3,8 @@ SUITE ?= bookworm
 OUT   ?= out
 
 # Host-side driver: orchestrates from outside the containers, never copied into an image. Needs cargo on the host.
-# Terse by default (one line per component, full log in $(OUT)/nos-build-*.log); `make <target> V=1` streams the build output.
+# Every target is one nos-build call; the build logic lives in tools/nos-build (docs/rust.md). Terse output by default
+# (full log in $(OUT)/nos-build-*.log); `make <target> V=1` streams it.
 ifdef V
 export NOS_BUILD_VERBOSE = 1
 endif
@@ -12,77 +13,42 @@ $(NB): $(wildcard tools/nos-build/src/*.rs) tools/nos-build/Cargo.toml tools/nos
 	cargo build --release --offline --locked --manifest-path tools/nos-build/Cargo.toml
 
 .NOTPARALLEL:
+.PHONY: all builder toolchain verify repro buildenv buildenv-b image kernel-smoke kernel grub rootfs boot boot-test sbom-update
+BOUT ?= $(OUT)/passB
+B = --base $(BASE) --suite $(SUITE)
 
 # Whole build, in order (stages are not independent). boot-test needs host QEMU/OVMF, so it stays separate.
-all: toolchain buildenv buildenv-b image boot
-
-.PHONY: sbom-update all kernel grub rootfs boot-test boot builder toolchain verify repro buildenv bootimage buildenv-b image kernel-smoke
-builder:
-	docker build -q -f docker/builder.Dockerfile --build-arg BASE=$(BASE) --build-arg SUITE=$(SUITE) -t nos-os-builder .
-
-toolchain: builder $(NB)
-	$(NB) fetch
-	$(NB) toolchain --out $(OUT)
-
+all: $(NB)
+	$(NB) all --out $(OUT) $(B) --creds $(or $(CREDS),image)
+builder: $(NB)
+	$(NB) builder $(B)
+toolchain: $(NB)
+	$(NB) toolchain --out $(OUT) $(B)
 verify: $(NB)
 	$(NB) verify --out $(OUT)
-
 # Same sources, different builder OS: the tarball hash must not change.
-repro:
-	$(MAKE) toolchain OUT=out/a && $(MAKE) toolchain OUT=out/b BASE=debian:trixie-slim SUITE=trixie
-	diff out/a/toolchain.tar.sha256 out/b/toolchain.tar.sha256 && echo "repro: identical"
-
-# Pass A: kernel build deps compiled by the toolchain in $(OUT)/toolchain.tar.zst (run `make toolchain` first).
-buildenv: builder $(NB)
-	$(NB) fetch sbom/buildenv.cdx.json
-	$(NB) buildenv --toolchain $(OUT)/toolchain.tar.zst --out $(OUT) $(if $(ONLY),--only "$(ONLY)")
-
-# Stage a FROM scratch rootfs from a toolchain + buildenv tarball: $(call stage,<toolchain.tar.zst>,<buildenv.tar.zst>,<dir>,<name>)
-define stage
-	rm -rf $(3) && mkdir -p $(3)/bin $(3)/usr/bin $(3)/etc
-	zstd -dcq $(1) | tar -xf - -C $(3)
-	zstd -dcq $(2) | tar -xf - -C $(3) --transform 's,^opt/nos-buildenv,opt/$(4),'
-	ln -s /opt/$(4)/bin/bash $(3)/bin/sh && ln -s /opt/$(4)/bin/env $(3)/usr/bin/env
-	echo 'root:x:0:0:root:/root:/bin/sh' > $(3)/etc/passwd
-endef
-
-# Pass B: rebuild buildenv inside a FROM scratch image holding only the toolchain + pass-A buildenv, so no distro
-# tool shaped the result. Needs pass A in $(OUT). Output: $(BOUT)/buildenv.tar.zst (the shipped one).
-BOUT ?= $(OUT)/passB
-bootimage:
-	$(call stage,$(OUT)/toolchain.tar.zst,$(OUT)/buildenv.tar.zst,$(OUT)/fs,nos-bootstrap)
-	docker build -q -f docker/buildenv.Dockerfile --build-arg ROOT=nos-bootstrap -t nos-os-boot $(OUT)/fs
-
-buildenv-b: bootimage $(NB)
-	$(NB) fetch sbom/buildenv.cdx.json
-	rm -rf $(BOUT) && mkdir -p $(BOUT) && cp $(OUT)/toolchain.tar.zst $(BOUT)/
-	$(NB) buildenv --toolchain $(OUT)/toolchain.tar.zst --out $(BOUT) --image nos-os-boot --boot /opt/nos-bootstrap
-
+repro: $(NB)
+	$(NB) repro $(B)
+# Pass A: kernel build deps compiled by the toolchain in $(OUT) (run `make toolchain` first). ONLY="a b" rebuilds just those on top.
+buildenv: $(NB)
+	$(NB) buildenv --toolchain $(OUT)/toolchain.tar.zst --out $(OUT) $(B) $(if $(ONLY),--only "$(ONLY)")
+# Pass B: rebuilt inside a FROM scratch image holding only toolchain + pass A; output $(BOUT)/buildenv.tar.zst (the shipped one).
+buildenv-b: $(NB)
+	$(NB) buildenv-b --out $(OUT) --bout $(BOUT)
 # The shipped kernel build environment: toolchain + pass-B buildenv, nothing else.
-image:
-	$(call stage,$(OUT)/toolchain.tar.zst,$(BOUT)/buildenv.tar.zst,$(OUT)/imgfs,nos-buildenv)
-	docker build -q -f docker/buildenv.Dockerfile -t nos-os-buildenv $(OUT)/imgfs
-
-# Kernel host tools (kconfig, objtool, sign-file) build inside the shipped image, offline.
+image: $(NB)
+	$(NB) image --out $(OUT) --bout $(BOUT)
 kernel-smoke: $(NB)
 	$(NB) kernel-smoke
-
-# Kernel + GRUB, built offline in the shipped image. Output: $(OUT)/boot/{bzImage,System.map,config,grubx64.efi,SHA256SUMS}
-kernel: $(NB)
-	$(NB) fetch
-	$(NB) kernel --out $(OUT)/boot
-grub: $(NB)
-	$(NB) fetch sbom/boot.cdx.json
-	$(NB) grub --out $(OUT)/boot
+kernel grub: $(NB)
+	$(NB) $@ --out $(OUT)/boot
 rootfs: $(NB)
-	$(NB) fetch sbom/rootfs.cdx.json
 	$(NB) initramfs --out $(OUT)/boot --creds $(or $(CREDS),image)
 boot: kernel grub rootfs
-	cd $(OUT)/boot && sha256sum bzImage System.map config grubx64.efi initramfs.cpio.sha256 > SHA256SUMS && cat SHA256SUMS
-
+	$(NB) boot-sums --out $(OUT)/boot
 # Boots the artifacts under OVMF/QEMU on the host (needs qemu, OVMF, mtools, sgdisk, KVM) and logs in.
-boot-test:
-	tools/boot-test.sh $(OUT)/boot
+boot-test: $(NB)
+	$(NB) boot-test --out $(OUT)/boot
 
 # List (and with APPLY=1 apply) upstream updates for the SBOM components, using the same renovate.json as CI. No token needed;
 # export GITHUB_COM_TOKEN to avoid GitHub rate limits and to see GitHub-hosted updates. ONLY=<name> limits APPLY to one component.
@@ -91,7 +57,4 @@ sbom-update: $(NB)
 	mkdir -p $(OUT)
 	git add -N renovate.json
 	docker run --rm --user $$(id -u):$$(id -g) -e HOME=/tmp -e GITHUB_COM_TOKEN --security-opt label=disable -v $(CURDIR):/repo -w /repo -e RENOVATE_REPORT_TYPE=file -e RENOVATE_REPORT_PATH=/repo/$(OUT)/renovate.json $(RENOVATE) renovate --platform=local >/dev/null
-	jq -r '.repositories|to_entries[0].value.packageFiles.jsonata[]?.deps[]|select(.updates|length>0)|"\(.depName) \(.currentValue) \([.updates[].newValue]|join(" "))"' $(OUT)/renovate.json | tee $(OUT)/sbom-updates.txt
-ifdef APPLY
-	while read -r n _ new _; do [ -z "$(ONLY)" ] || [ "$$n" = "$(ONLY)" ] || continue; $(NB) sbom-bump $$n $$new; done < $(OUT)/sbom-updates.txt
-endif
+	$(NB) sbom-updates --report $(OUT)/renovate.json --out $(OUT) $(if $(APPLY),--apply) $(if $(ONLY),--only $(ONLY))

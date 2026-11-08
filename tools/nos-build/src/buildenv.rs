@@ -15,7 +15,8 @@ pub struct Opts {
 }
 
 pub fn build(o: &Opts) -> Res<()> {
-    let doc = sbom::load("sbom/buildenv.cdx.json")?;
+    crate::fetch::fetch("sbom/buildenv.cdx.json", "cache")?;
+        let doc = sbom::load("sbom/buildenv.cdx.json")?;
     fs::create_dir_all(&o.out)?;
     let base = Path::new(&o.out).join("buildenv.tar.zst");
     let mut mounts: Vec<(&str, &str, bool)> = vec![("cache", "/cache", true), (&o.toolchain, "/in/toolchain.tar.zst", true)];

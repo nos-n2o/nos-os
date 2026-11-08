@@ -23,7 +23,8 @@ fn unpack(s: &Session, sb: &Sb, name: &str, dest: &str) -> Res<()> {
 }
 
 pub fn build(out: &str) -> Res<()> {
-    let sb = Sb(sbom::load("sbom/toolchain.cdx.json")?);
+    crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
+        let sb = Sb(sbom::load("sbom/toolchain.cdx.json")?);
     fs::create_dir_all(out)?;
     for f in ["toolchain.tar.zst", "toolchain.tar.sha256"] {
         let _ = fs::remove_file(Path::new(out).join(f));
