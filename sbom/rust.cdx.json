@@ -1,0 +1,72 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "nos-os-rust",
+      "version": "0"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/mrustc@0.12.0",
+      "name": "mrustc",
+      "version": "0.12.0",
+      "purl": "pkg:generic/mrustc@0.12.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c1ba35f5fc5c4ca2952d9f5526e900dcb6632ea7fd4d71fa58029b3bb563ae56"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/thepowersgang/mrustc/archive/refs/tags/v0.12.0.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "1"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "bootstrap chain start: v0.12.0 is the newest mrustc that builds rustc 1.90.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/rustc@1.90.0",
+      "name": "rustc",
+      "version": "1.90.0",
+      "purl": "pkg:generic/rustc@1.90.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "799a9f9cba4ed5351e071048bcf6b5560755d9009648def33a407dd4961f9b7e"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "2"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        }
+      ]
+    }
+  ]
+}

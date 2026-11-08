@@ -14,8 +14,9 @@ struct St {
     path: String,
     verbose: bool,
     cur: Option<Instant>,
+    gen: u32, // step counter, so a heartbeat thread knows when its step is over
 }
-static S: Mutex<St> = Mutex::new(St { log: None, path: String::new(), verbose: false, cur: None });
+static S: Mutex<St> = Mutex::new(St { log: None, path: String::new(), verbose: false, cur: None, gen: 0 });
 
 /// Start logging to `path` (truncated). Commands that never call this keep plain inherited output.
 pub fn init(verbose: bool, path: &str) {
@@ -63,9 +64,21 @@ pub fn begin(label: &str) {
     log(&format!("=== {label}"));
     let mut s = S.lock().unwrap();
     s.cur = Some(Instant::now());
+    s.gen += 1;
     if !s.verbose && s.log.is_some() {
         print!("  {label} ... ");
         let _ = std::io::stdout().flush();
+        // Heartbeat: one dot a minute, so a multi-hour step visibly isn't stuck.
+        let g = s.gen;
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            let s = S.lock().unwrap();
+            if s.gen != g || s.cur.is_none() {
+                return;
+            }
+            print!(".");
+            let _ = std::io::stdout().flush();
+        });
     }
 }
 

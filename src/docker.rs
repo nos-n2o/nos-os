@@ -22,9 +22,17 @@ fn abs(p: &str) -> PathBuf {
 impl Session {
     /// `mounts`: (host path relative to the repo or absolute, container path, read-only). No network, SELinux label off (Fedora).
     pub fn start(image: &str, mounts: &[(&str, &str, bool)]) -> Res<Session> {
+        Self::start_as(image, mounts, None)
+    }
+
+    /// Like `start`, optionally as `user` (uid:gid): for sessions that write into host-mounted work dirs the host user must be able to delete.
+    pub fn start_as(image: &str, mounts: &[(&str, &str, bool)], user: Option<&str>) -> Res<Session> {
         let name = format!("nos-build-{}", std::process::id());
         let mut c = Command::new("docker");
         c.args(["run", "-d", "--rm", "--network", "none", "--security-opt", "label=disable", "--name", &name]);
+        if let Some(u) = user {
+            c.args(["--user", u]);
+        }
         for (h, g, ro) in mounts {
             c.arg("-v").arg(format!("{}:{}{}", abs(h).display(), g, if *ro { ":ro" } else { "" }));
         }
