@@ -4,7 +4,7 @@
 
 ## Contents
 - `/init`, `/bin/bash` (the buildenv's static bash; `/bin/sh` links to it).
-- `sshd`, `sshd-session`, `sshd-auth`, `ssh-keygen` (OpenSSH-portable from `sbom/rootfs.cdx.json`, built static by `build/openssh.sh`: no PAM, utmp, kerberos, security keys, ssh client, scp or sftp).
+- `sshd`, `sshd-session`, `sshd-auth`, `ssh-keygen` (OpenSSH-portable from `sbom/rootfs.cdx.json`, built static by `nos-build initramfs` (`tools/nos-build/src/boot.rs`): no PAM, utmp, kerberos, security keys, ssh client, scp or sftp).
 - `/etc/{passwd,group,shells,shadow,ssh/sshd_config}` from `image/etc/`, device nodes `/dev/console` and `/dev/null`, empty `/var/empty /proc /sys /run /tmp /root`.
 - Built with the kernel's own `gen_init_cpio` (compiled from the pinned kernel source), fixed mtime, root:root, fixed file order.
 

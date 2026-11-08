@@ -91,14 +91,13 @@ Things that broke reproducibility on the way, now fixed (worth knowing if you ad
 
 ```
 sbom/        CycloneDX lists of every upstream input (the source of truth)
-build/       build scripts (toolchain, buildenv, kernel, grub, openssh, initramfs, smoke tests)
-build/recipes/  per-component configure flags for the buildenv
+tools/nos-build/  host-side Rust build driver (every stage; recipes in src/recipes.rs)
 docker/      builder (Debian, pinned by digest + apt snapshot) and the FROM scratch image
 kernel/      config fragments and the forbidden-option list
 boot/        GRUB config embedded in grubx64.efi
 init/        PID 1
 image/       files that go into the rootfs (passwd, sshd_config, ...) and credential inputs
-tools/       host-side boot test
+tools/boot-test.sh  host-side boot test
 docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 .claude/     issue-driven agent workflow (/issue); see CLAUDE.md
 ```
