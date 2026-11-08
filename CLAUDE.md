@@ -14,6 +14,7 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 - `sbom/*.cdx.json` are the only lists of what gets built (toolchain, buildenv, boot, rootfs). `build/` has the scripts, `build/recipes/` the per-component flags.
 - Chain: `make toolchain` -> `buildenv` (pass A) -> `buildenv-b` (pass B, FROM scratch) -> `image` -> `kernel grub rootfs boot` -> `boot-test` (host: QEMU/OVMF). Details in `docs/toolchain.md`, `docs/buildenv.md`, `docs/kernel.md`, `docs/boot.md`, `docs/init.md`, `docs/rootfs.md`.
 - Credentials (ssh keys, root hash) are build inputs under `image/` / `image/local/` (gitignored), never committed. The bring-up serial shell and root ssh are temporary: `nos` becomes the login program.
+- Each SBOM component has `nos-os:datasource`/`nos-os:package` (or `nos-os:frozen`) properties that Renovate reads (`renovate.json`, `docs/sbom-updates.md`); `make sbom-update` checks locally, `build/sbom-bump.sh` rewrites version/URL/hash. New component: add those properties.
 - Hashes in the SBOMs are trust-on-first-use until issue #1 lands.
 - Build helpers that run during a build must be linked statically (`--static`); builder detection leaking into binaries breaks reproducibility, so pin it in the recipe.
 

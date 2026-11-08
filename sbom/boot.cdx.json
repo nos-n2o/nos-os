@@ -32,6 +32,14 @@
         {
           "name": "nos-os:order",
           "value": "1"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://ftp.gnu.org/gnu/grub/"
         }
       ]
     }

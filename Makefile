@@ -8,7 +8,7 @@ RUN    = docker run --rm $(if $(ONLY),-e ONLY="$(ONLY)") --network none --securi
 # Whole build, in order (stages are not independent). boot-test needs host QEMU/OVMF, so it stays separate.
 all: toolchain buildenv buildenv-b image boot
 
-.PHONY: all kernel grub rootfs boot-test boot builder toolchain verify repro buildenv bootimage buildenv-b image kernel-smoke
+.PHONY: sbom-update all kernel grub rootfs boot-test boot builder toolchain verify repro buildenv bootimage buildenv-b image kernel-smoke
 builder:
 	docker build -q -f docker/builder.Dockerfile --build-arg BASE=$(BASE) --build-arg SUITE=$(SUITE) -t nos-os-builder .
 
@@ -75,3 +75,15 @@ boot: kernel grub rootfs
 # Boots the artifacts under OVMF/QEMU on the host (needs qemu, OVMF, mtools, sgdisk, KVM) and logs in.
 boot-test:
 	tools/boot-test.sh $(OUT)/boot
+
+# List (and with APPLY=1 apply) upstream updates for the SBOM components, using the same renovate.json as CI. No token needed;
+# export GITHUB_COM_TOKEN to avoid GitHub rate limits and to see GitHub-hosted updates. ONLY=<name> limits APPLY to one component.
+RENOVATE = ghcr.io/renovatebot/renovate:44.222.2@sha256:227e723ed8c57f1b8b629066c7e0ad8d8f933d905f4a2f6fb4d597a74118637c
+sbom-update:
+	mkdir -p $(OUT)
+	git add -N renovate.json
+	docker run --rm --user $$(id -u):$$(id -g) -e HOME=/tmp -e GITHUB_COM_TOKEN --security-opt label=disable -v $(CURDIR):/repo -w /repo -e RENOVATE_REPORT_TYPE=file -e RENOVATE_REPORT_PATH=/repo/$(OUT)/renovate.json $(RENOVATE) renovate --platform=local >/dev/null
+	jq -r '.repositories|to_entries[0].value.packageFiles.jsonata[]?.deps[]|select(.updates|length>0)|"\(.depName) \(.currentValue) \([.updates[].newValue]|join(" "))"' $(OUT)/renovate.json | tee $(OUT)/sbom-updates.txt
+ifdef APPLY
+	while read -r n _ new _; do [ -z "$(ONLY)" ] || [ "$$n" = "$(ONLY)" ] || continue; build/sbom-bump.sh $$n $$new; done < $(OUT)/sbom-updates.txt
+endif

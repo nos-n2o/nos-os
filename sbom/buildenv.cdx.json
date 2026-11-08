@@ -32,6 +32,14 @@
         {
           "name": "nos-os:order",
           "value": "1"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "github-tags"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "madler/zlib"
         }
       ]
     },
@@ -57,6 +65,14 @@
         {
           "name": "nos-os:order",
           "value": "2"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "github-tags"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "tukaani-project/xz"
         }
       ]
     },
@@ -82,6 +98,14 @@
         {
           "name": "nos-os:order",
           "value": "3"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "github-tags"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "facebook/zstd"
         }
       ]
     },
@@ -107,6 +131,14 @@
         {
           "name": "nos-os:order",
           "value": "4"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://ftp.gnu.org/gnu/bash/"
         }
       ]
     },
@@ -132,6 +164,14 @@
         {
           "name": "nos-os:order",
           "value": "5"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://ftp.gnu.org/gnu/coreutils/"
         }
       ]
     },
@@ -157,6 +197,14 @@
         {
           "name": "nos-os:order",
           "value": "6"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://ftp.gnu.org/gnu/sed/"
         }
       ]
     },
@@ -182,6 +230,14 @@
         {
           "name": "nos-os:order",
           "value": "7"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://ftp.gnu.org/gnu/grep/"
         }
       ]
     },
@@ -207,6 +263,14 @@
         {
           "name": "nos-os:order",
           "value": "8"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://ftp.gnu.org/gnu/gawk/"
         }
       ]
     },
@@ -232,6 +296,14 @@
         {
           "name": "nos-os:order",
           "value": "9"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://ftp.gnu.org/gnu/findutils/"
         }
       ]
     },
@@ -257,6 +329,14 @@
         {
           "name": "nos-os:order",
           "value": "10"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://ftp.gnu.org/gnu/diffutils/"
         }
       ]
     },
@@ -282,6 +362,14 @@
         {
           "name": "nos-os:order",
           "value": "11"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://ftp.gnu.org/gnu/tar/"
         }
       ]
     },
@@ -307,6 +395,14 @@
         {
           "name": "nos-os:order",
           "value": "12"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://ftp.gnu.org/gnu/gzip/"
         }
       ]
     },
@@ -332,6 +428,14 @@
         {
           "name": "nos-os:order",
           "value": "13"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://ftp.gnu.org/gnu/make/"
         }
       ]
     },
@@ -357,6 +461,14 @@
         {
           "name": "nos-os:order",
           "value": "14"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://ftp.gnu.org/gnu/m4/"
         }
       ]
     },
@@ -382,6 +494,14 @@
         {
           "name": "nos-os:order",
           "value": "15"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://ftp.gnu.org/gnu/bison/"
         }
       ]
     },
@@ -407,6 +527,14 @@
         {
           "name": "nos-os:order",
           "value": "16"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "github-tags"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "westes/flex"
         }
       ]
     },
@@ -432,6 +560,14 @@
         {
           "name": "nos-os:order",
           "value": "17"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "github-tags"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "gavinhoward/bc"
         }
       ]
     },
@@ -457,6 +593,14 @@
         {
           "name": "nos-os:order",
           "value": "18"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "github-tags"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "openssl/openssl"
         }
       ]
     },
@@ -482,6 +626,14 @@
         {
           "name": "nos-os:order",
           "value": "19"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://www.cpan.org/src/5.0/"
         }
       ]
     },
@@ -507,6 +659,14 @@
         {
           "name": "nos-os:order",
           "value": "23"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://sourceware.org/elfutils/ftp/"
         }
       ]
     },
@@ -532,6 +692,10 @@
         {
           "name": "nos-os:order",
           "value": "20"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "unmaintained upstream"
         }
       ]
     },
@@ -557,6 +721,14 @@
         {
           "name": "nos-os:order",
           "value": "21"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "github-tags"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "void-linux/musl-fts"
         }
       ]
     },
@@ -582,6 +754,14 @@
         {
           "name": "nos-os:order",
           "value": "22"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "github-tags"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "void-linux/musl-obstack"
         }
       ]
     },
@@ -607,6 +787,14 @@
         {
           "name": "nos-os:order",
           "value": "24"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "github-tags"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "jqlang/jq"
         }
       ]
     },
@@ -632,6 +820,10 @@
         {
           "name": "nos-os:order",
           "value": "25"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "releases are rare; check by hand"
         }
       ]
     }

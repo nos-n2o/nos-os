@@ -44,6 +44,7 @@ Host needs: `docker`, `make`, `jq`, `curl`, `zstd`, `tar`. For `boot-test` also:
 make all                                   # whole build, ~1-2 h of compiling -> out/boot/ (+ SHA256SUMS)
 make boot-test                             # boots it in QEMU, serial + ssh logins
 make kernel-smoke                          # kernel host tools build inside the shipped image
+make sbom-update                           # list newer upstream releases for the SBOM (APPLY=1 to apply)
 ```
 
 `out/boot/` then holds `bzImage`, `grubx64.efi`, `initramfs.cpio.zst`, `config`, `System.map`.
@@ -80,6 +81,7 @@ Things that broke reproducibility on the way, now fixed (worth knowing if you ad
 ## Security notes
 
 - **Hashes are trust-on-first-use**: they were computed from our own downloads, not checked against upstream signatures (only the kernel was compared with kernel.org's list). Tracked in [issue #1](https://github.com/nos-n2o/nos-os/issues/1).
+- Upstream releases are tracked by Renovate (PRs, never auto-merged): [docs/sbom-updates.md](docs/sbom-updates.md).
 - Everything that ships is static musl; nothing from the Debian bootstrap is in the result.
 - Default image: no remote login possible until you provide credentials.
 
@@ -110,6 +112,6 @@ docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 
 ## Documentation
 
-[toolchain](docs/toolchain.md) · [buildenv](docs/buildenv.md) · [kernel](docs/kernel.md) · [boot](docs/boot.md) · [init](docs/init.md) · [rootfs and ssh](docs/rootfs.md)
+[toolchain](docs/toolchain.md) · [buildenv](docs/buildenv.md) · [kernel](docs/kernel.md) · [SBOM updates](docs/sbom-updates.md) · [boot](docs/boot.md) · [init](docs/init.md) · [rootfs and ssh](docs/rootfs.md)
 
 Work is issue-driven: the `/issue` Claude Code command plans and implements labelled GitHub issues (`.claude/`).

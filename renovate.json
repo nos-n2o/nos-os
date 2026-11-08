@@ -1,0 +1,64 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [],
+  "enabledManagers": ["custom.jsonata", "custom.regex", "dockerfile", "github-actions"],
+  "labels": ["sbom", "dependencies"],
+  "automerge": false,
+  "prConcurrentLimit": 5,
+  "dependencyDashboard": false,
+  "customDatasources": {
+    "index": {
+      "defaultRegistryUrlTemplate": "{{packageName}}",
+      "format": "html"
+    },
+    "kernel": {
+      "defaultRegistryUrlTemplate": "https://www.kernel.org/releases.json",
+      "format": "json",
+      "transformTemplates": ["{ \"releases\": releases[moniker in ['longterm','stable']].{ \"version\": version } }"]
+    }
+  },
+  "customManagers": [
+    {
+      "customType": "jsonata",
+      "fileFormat": "json",
+      "managerFilePatterns": ["/^sbom/.+\\.cdx\\.json$/"],
+      "matchStrings": [
+        "components[properties[name='nos-os:datasource']].{ \"depName\": name, \"currentValue\": version, \"datasource\": properties[name='nos-os:datasource'].value, \"packageName\": properties[name='nos-os:package'].value }"
+      ],
+      "versioningTemplate": "loose"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": ["BASE\\s*\\?=\\s*(?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": ["custom.jsonata"],
+      "matchDatasources": ["github-tags"],
+      "extractVersion": "^(?:[a-z]+-)?v?(?<version>\\d+(?:\\.\\d+)+)$"
+    },
+    {
+      "matchManagers": ["custom.jsonata"],
+      "matchDatasources": ["custom.index"],
+      "extractVersion": "^(?:[A-Za-z][A-Za-z0-9_+.]*-)?(?<version>\\d+(?:\\.\\d+)+(?:p\\d+)?)(?:\\.tar\\.(?:gz|xz|bz2)|/)$"
+    },
+    {
+      "matchManagers": ["custom.jsonata"],
+      "postUpgradeTasks": {
+        "commands": ["build/sbom-bump.sh '{{{depName}}}' '{{{newVersion}}}'"],
+        "fileFilters": ["sbom/*.cdx.json"],
+        "executionMode": "update"
+      }
+    },
+    { "matchFileNames": ["sbom/toolchain.cdx.json"], "addLabels": ["toolchain-rebuild"] },
+    { "matchDepNames": ["gcc"], "allowedVersions": "/^14\\./" },
+    { "matchDepNames": ["linux"], "allowedVersions": "/^6\\.12\\./" },
+    { "matchDepNames": ["openssl"], "allowedVersions": "/^3\\./" },
+    { "matchDepNames": ["xz"], "allowedVersions": "!/^5\\.6\\.[01]$/" },
+    { "matchDepNames": ["perl"], "allowedVersions": "/^5\\.\\d*[02468]\\./" },
+    { "matchDepNames": ["debian"], "groupName": "builder base image" }
+  ]
+}

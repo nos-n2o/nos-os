@@ -1,0 +1,21 @@
+# Opens one PR per SBOM component / base-image update (config: renovate.json). Needs secret RENOVATE_TOKEN (PAT or app token:
+# contents + pull-requests write). Self-hosted because the post-upgrade task (build/sbom-bump.sh) recomputes the SHA-256.
+name: renovate
+on:
+  schedule: [{cron: "17 5 * * 1"}]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  renovate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Renovate
+        env:
+          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+          GITHUB_COM_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+        run: |
+          docker run --rm -e RENOVATE_TOKEN -e GITHUB_COM_TOKEN -e RENOVATE_ALLOWED_COMMANDS='["^build/sbom-bump\\.sh "]' \
+            -e RENOVATE_REPOSITORIES="$GITHUB_REPOSITORY" -e LOG_LEVEL=info \
+            ghcr.io/renovatebot/renovate:44.222.2@sha256:227e723ed8c57f1b8b629066c7e0ad8d8f933d905f4a2f6fb4d597a74118637c renovate
