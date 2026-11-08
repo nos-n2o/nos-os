@@ -1,0 +1,232 @@
+//! Kernel, GRUB, OpenSSH and initramfs, built offline in the shipped image (nos-os-buildenv). Was build/{kernel,grub,openssh,initramfs,
+//! kernel-smoke}.sh. The repo is mounted read-only at /src as *input*; results are read back by the host (nothing is written by the container
+//! onto the host, so outputs are host-owned).
+use crate::{docker::Session, sbom::{self, Res}};
+use std::{fs, path::Path};
+
+const IMAGE: &str = "nos-os-buildenv";
+const BUILDENV: &str = "/opt/nos-buildenv";
+
+fn session() -> Res<Session> {
+    Session::start(IMAGE, &[(".", "/src", true), ("cache", "/cache", true)])
+}
+
+fn sha_line(p: &Path) -> Res<String> {
+    Ok(format!("{}  {}", sbom::sha256_file(p)?, p.file_name().unwrap().to_string_lossy()))
+}
+
+pub fn kernel(out: &str) -> Res<()> {
+    let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
+    fs::create_dir_all(out)?;
+    let mut s = session()?;
+    let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
+    // Reproducibility: fixed path, user, host, time (no wall clock or builder name in the image).
+    for (k, v) in [("KBUILD_BUILD_TIMESTAMP", format!("@{epoch}")), ("KBUILD_BUILD_USER", "nos".into()), ("KBUILD_BUILD_HOST", "nos-os".into()), ("KBUILD_BUILD_VERSION", "1".into()),
+        ("ARCH", "x86_64".into()), ("CC", "gcc".into()), ("HOSTCC", "gcc".into()), ("HOSTLDFLAGS", format!("--static -L{BUILDENV}/lib")), ("HOSTCFLAGS", format!("-I{BUILDENV}/include")),
+        ("KCFLAGS", "-ffile-prefix-map=/build/linux=.".into()), ("KAFLAGS", "-ffile-prefix-map=/build/linux=.".into())] {
+        s.env(k, &v);
+    }
+    s.run(&["rm", "-rf", "/build/linux"])?;
+    s.run(&["mkdir", "-p", "/build/linux"])?;
+    s.run(&["tar", "-xf", &format!("/cache/{tarball}"), "-C", "/build/linux", "--strip-components=1"])?;
+    s.cwd = "/build/linux".into();
+    s.run(&["make", "-s", "tinyconfig"])?;
+
+    let mut names: Vec<_> = fs::read_dir("kernel/fragments")?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "config")).collect();
+    names.sort();
+    let frags: String = names.iter().map(fs::read_to_string).collect::<Result<_, _>>()?;
+    s.write_file("/tmp/frags.config", &frags, "644")?;
+    s.run_quiet(&["scripts/kconfig/merge_config.sh", "-m", "-O", ".", ".config", "/tmp/frags.config"])?;
+    s.run(&["./scripts/config", "--set-str", "LOCALVERSION", "-nos"])?;
+    s.run(&["make", "-s", "olddefconfig"])?;
+
+    // Audit: every requested symbol must have survived kconfig dependency resolution; no forbidden one may be on.
+    let config = s.out(&["cat", ".config"])?;
+    let has = |l: &str| config.lines().any(|x| x == l);
+    let on = |sym: &str| config.lines().any(|x| x.strip_prefix(sym).is_some_and(|r| r.starts_with("=y") || r.starts_with("=m")));
+    let mut fail = false;
+    for line in frags.lines() {
+        if line.starts_with("CONFIG_") {
+            if !has(line) {
+                eprintln!("AUDIT: requested {line} not in final .config (unmet dependency?)");
+                fail = true;
+            }
+        } else if line.starts_with("# CONFIG_") && line.ends_with(" is not set") {
+            let sym = line[2..].split(' ').next().unwrap();
+            if on(sym) {
+                eprintln!("AUDIT: {sym} should be off but is on");
+                fail = true;
+            }
+        }
+    }
+    for sym in fs::read_to_string("kernel/forbidden.txt")?.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        if on(&format!("CONFIG_{sym}")) {
+            eprintln!("AUDIT: forbidden CONFIG_{sym} is enabled");
+            fail = true;
+        }
+    }
+    if fail {
+        return Err("kernel config audit failed".into());
+    }
+
+    let j = std::thread::available_parallelism()?.get().to_string();
+    s.run(&["make", &format!("-j{j}"), "bzImage"])?;
+    let o = Path::new(out);
+    s.fetch_file("arch/x86/boot/bzImage", &o.join("bzImage"))?;
+    s.fetch_file("System.map", &o.join("System.map"))?;
+    s.fetch_file(".config", &o.join("config"))?;
+    for f in ["bzImage", "System.map", "config"] {
+        println!("{}", sha_line(&o.join(f))?);
+    }
+    Ok(())
+}
+
+pub fn grub(out: &str) -> Res<()> {
+    let tarball = sbom::tarball("sbom/boot.cdx.json", "grub")?;
+    fs::create_dir_all(out)?;
+    let mut s = session()?;
+    let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
+    s.env("CFLAGS", "-O2 -ffile-prefix-map=/build=."); // host tools (grub-mkimage) static, like everything else
+    s.env("LDFLAGS", "--static");
+    s.run(&["rm", "-rf", "/build/grub"])?;
+    s.run(&["mkdir", "-p", "/build/grub", "/tmp/gr"])?;
+    s.cwd = "/build/grub".into();
+    s.run(&["tar", "-xf", &format!("/cache/{tarball}"), "--strip-components=1"])?;
+    s.env("MAKEINFO", "true");
+    s.env("HELP2MAN", "true");
+    // configure demands a Python, but only gentpl.py (makefile regeneration, not needed for a release tarball) uses it.
+    // ponytail: PYTHON=true; if make ever tries to regenerate it fails loudly instead of silently building wrong.
+    s.env("PYTHON", "true");
+    s.env("BUILD_LDFLAGS", "--static"); // build-time helpers (gentrigtables) run during make; must be static like everything here
+    s.write_file("grub-core/extra_deps.lst", "depends bli part_gpt\n", "644")?; // normally written by upstream autogen.sh; release tarballs omit it
+    s.run_quiet(&["./configure", "--prefix=/opt/grub", "--with-platform=efi", "--target=x86_64", "--disable-nls", "--disable-werror",
+        "--disable-grub-mkfont", "--disable-grub-themes", "--disable-device-mapper", "--disable-libzfs"])?;
+    let j = std::thread::available_parallelism()?.get().to_string();
+    s.run_quiet(&["make", &format!("-j{j}")])?;
+    s.run_quiet(&["make", "install", "DESTDIR=/tmp/gr"])?;
+
+    // Memdisk holds only boot/grub/grub.cfg; build the tar ourselves so its metadata is fixed (grub-mkstandalone uses mtimes).
+    s.run(&["mkdir", "-p", "/tmp/md/boot/grub"])?;
+    s.run(&["cp", "/src/boot/grub.cfg", "/tmp/md/boot/grub/grub.cfg"])?;
+    s.run(&["tar", "--sort=name", &format!("--mtime=@{epoch}"), "--owner=0", "--group=0", "--numeric-owner", "-cf", "/tmp/memdisk.tar", "-C", "/tmp/md", "boot"])?;
+    s.run(&["/tmp/gr/opt/grub/bin/grub-mkimage", "-O", "x86_64-efi", "-d", "/tmp/gr/opt/grub/lib/grub/x86_64-efi", "-p", "(memdisk)/boot/grub",
+        "-m", "/tmp/memdisk.tar", "-o", "/tmp/grubx64.efi",
+        "part_gpt", "fat", "normal", "linux", "boot", "configfile", "echo", "test", "search", "search_fs_file", "serial", "terminal", "memdisk", "tar"])?;
+    let o = Path::new(out);
+    s.fetch_file("/tmp/grubx64.efi", &o.join("grubx64.efi"))?;
+    println!("{}", sha_line(&o.join("grubx64.efi"))?);
+    Ok(())
+}
+
+/// Static sshd (+ sshd-session, sshd-auth) and ssh-keygen installed into `dest`/usr (inside the container). No ssh client, scp, sftp,
+/// PAM, utmp, kerberos or security-key support.
+fn openssh(s: &mut Session, dest: &str) -> Res<()> {
+    let tarball = sbom::tarball("sbom/rootfs.cdx.json", "openssh")?;
+    s.cwd = "/".into();
+    s.run(&["rm", "-rf", "/build/openssh"])?;
+    s.run(&["mkdir", "-p", "/build/openssh"])?;
+    s.run(&["tar", "-xf", &format!("/cache/{tarball}"), "-C", "/build/openssh", "--strip-components=1"])?;
+    s.cwd = "/build/openssh".into();
+    s.env("CC", "gcc");
+    s.env("CFLAGS", "-O2 -ffile-prefix-map=/build=.");
+    s.env("CPPFLAGS", &format!("-I{BUILDENV}/include"));
+    s.env("LDFLAGS", &format!("--static -L{BUILDENV}/lib"));
+    s.run_quiet(&["./configure", "--prefix=/usr", "--sysconfdir=/etc/ssh", "--libexecdir=/usr/libexec", "--with-privsep-path=/var/empty",
+        "--without-pam", "--without-selinux", "--disable-strip", "--disable-security-key",
+        "--disable-utmp", "--disable-utmpx", "--disable-wtmp", "--disable-wtmpx", "--disable-lastlog", "--disable-pututline", "--disable-pututxline",
+        &format!("--with-ssl-dir={BUILDENV}"), &format!("--with-zlib={BUILDENV}")])?;
+    let j = std::thread::available_parallelism()?.get().to_string();
+    s.run_quiet(&["make", &format!("-j{j}"), "sshd", "sshd-session", "sshd-auth", "ssh-keygen"])?;
+    for (f, d) in [("sshd", "usr/sbin"), ("sshd-session", "usr/libexec"), ("sshd-auth", "usr/libexec"), ("ssh-keygen", "usr/bin")] {
+        let to = format!("{dest}/{d}/{f}");
+        s.run(&["install", "-D", "-m", "0755", f, &to])?;
+        s.run(&["strip", "--strip-unneeded", &to])?;
+    }
+    Ok(())
+}
+
+/// Deterministic initramfs (the kernel's gen_init_cpio, fixed mtime). Credentials are build inputs, never in git:
+/// <creds>/authorized_keys (public keys) and optional <creds>/root.hash (sha512-crypt). Default is image/ (empty keys, root locked).
+pub fn initramfs(out: &str, creds: &str) -> Res<()> {
+    let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
+    fs::create_dir_all(out)?;
+    let mut s = session()?;
+    let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
+    let w = "/build/rootfs";
+    s.run(&["rm", "-rf", w])?;
+    s.run(&["mkdir", "-p", w])?;
+
+    s.run(&["gcc", "-O2", "-static", "-Wall", "-Wextra", "-std=gnu11", "-ffile-prefix-map=/src=.", "-o", &format!("{w}/init"), "/src/init/init.c"])?;
+    s.run(&["strip", "--strip-unneeded", &format!("{w}/init")])?;
+    // one file from the pinned kernel source
+    s.run(&["tar", "-xf", &format!("/cache/{tarball}"), "-C", w, "--wildcards", "*/usr/gen_init_cpio.c", "--strip-components=2"])?;
+    s.run(&["gcc", "-O2", "-static", "-o", &format!("{w}/gic"), &format!("{w}/gen_init_cpio.c")])?;
+
+    let mut roothash = String::new();
+    for f in ["image/local/root.hash".to_string(), format!("{creds}/root.hash")] {
+        if let Ok(h) = fs::read_to_string(&f) {
+            roothash = h.trim_end_matches('\n').to_string();
+        }
+    }
+    let roothash = if roothash.is_empty() { "!" } else { &roothash };
+    s.write_file(&format!("{w}/shadow"), &format!("root:{roothash}:20000:0:99999:7:::\nsshd:!:20000:0:99999:7:::\n"), "600")?;
+    s.write_file(&format!("{w}/authorized_keys"), &fs::read_to_string(format!("{creds}/authorized_keys"))?, "600")?;
+    openssh(&mut s, &format!("{w}/ssh"))?;
+
+    let mut l = vec![
+        "dir /dev 0755 0 0".to_string(),
+        "nod /dev/console 0600 0 0 c 5 1".into(), // the kernel needs it to give init stdio
+        "nod /dev/null 0666 0 0 c 1 3".into(),
+    ];
+    for d in ["proc", "sys", "run", "bin", "etc", "etc/ssh", "usr", "usr/bin", "usr/sbin", "usr/libexec", "var", "var/empty"] {
+        l.push(format!("dir /{d} 0755 0 0"));
+    }
+    l.extend(["dir /tmp 1777 0 0", "dir /root 0700 0 0", "dir /root/.ssh 0700 0 0", "slink /var/run /run 0777 0 0"].map(String::from));
+    l.push(format!("file /init {w}/init 0755 0 0"));
+    l.push(format!("file /bin/bash {BUILDENV}/bin/bash 0755 0 0"));
+    l.push("slink /bin/sh bash 0777 0 0".into());
+    l.push(format!("file /usr/sbin/sshd {w}/ssh/usr/sbin/sshd 0755 0 0"));
+    l.push(format!("file /usr/libexec/sshd-session {w}/ssh/usr/libexec/sshd-session 0755 0 0"));
+    l.push(format!("file /usr/libexec/sshd-auth {w}/ssh/usr/libexec/sshd-auth 0755 0 0"));
+    l.push(format!("file /usr/bin/ssh-keygen {w}/ssh/usr/bin/ssh-keygen 0755 0 0"));
+    l.push("file /etc/ssh/sshd_config /src/image/etc/ssh/sshd_config 0600 0 0".into());
+    l.push(format!("file /etc/shadow {w}/shadow 0600 0 0"));
+    l.push(format!("file /root/.ssh/authorized_keys {w}/authorized_keys 0600 0 0"));
+    for f in ["passwd", "group", "shells"] {
+        l.push(format!("file /etc/{f} /src/image/etc/{f} 0644 0 0"));
+    }
+    s.write_file(&format!("{w}/list"), &(l.join("\n") + "\n"), "644")?;
+
+    // The hash recorded is of the UNcompressed cpio: zstd output varies by version.
+    let o = Path::new(out);
+    let sum = s.stream_hashed_zst(&[&format!("{w}/gic"), "-t", &epoch, &format!("{w}/list")], &o.join("initramfs.cpio.zst"))?;
+    let line = format!("{sum}  initramfs.cpio\n");
+    fs::write(o.join("initramfs.cpio.sha256"), &line)?;
+    print!("{line}");
+    Ok(())
+}
+
+/// Kernel host tools (kconfig, objtool, sign-file) build inside the shipped image, offline: proves flex, bison, bc, perl, openssl, libelf
+/// and the shell tools are enough for kbuild.
+pub fn smoke() -> Res<()> {
+    let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
+    let mut s = session()?;
+    s.run(&["mkdir", "/k"])?;
+    s.cwd = "/k".into();
+    s.run(&["tar", "-xf", &format!("/cache/{tarball}"), "--strip-components=1"])?;
+    for (k, v) in [("HOSTCC", "gcc".to_string()), ("HOSTLDFLAGS", format!("--static -L{BUILDENV}/lib")), ("HOSTCFLAGS", format!("-I{BUILDENV}/include")), ("CC", "gcc".into())] {
+        s.env(k, &v);
+    }
+    s.run_quiet(&["make", "defconfig"])?;
+    s.run(&["scripts/config", "-e", "MODULES", "-e", "MODULE_SIG", "-e", "SYSTEM_TRUSTED_KEYRING"])?; // only so kbuild builds its openssl hostprogs
+    s.run_quiet(&["make", "olddefconfig"])?;
+    let j = std::thread::available_parallelism()?.get().to_string();
+    s.run_quiet(&["make", &format!("-j{j}"), "prepare", "scripts"])?;
+    for f in ["tools/objtool/objtool", "scripts/kconfig/conf", "scripts/sign-file"] {
+        if !s.capture(&["test", "-x", f])?.1 {
+            return Err(format!("MISSING {f}").into());
+        }
+    }
+    println!("kernel-smoke: OK");
+    Ok(())
+}

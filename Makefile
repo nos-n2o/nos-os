@@ -1,7 +1,6 @@
 BASE  ?= debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
 SUITE ?= bookworm
 OUT   ?= out
-RUN    = docker run --rm $(if $(ONLY),-e ONLY="$(ONLY)") --network none --security-opt label=disable -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro -v $(CURDIR)/$(OUT):/out nos-os-builder
 
 # Host-side driver: orchestrates from outside the containers, never copied into an image. Needs cargo on the host.
 NB = tools/nos-build/target/release/nos-build
@@ -19,11 +18,10 @@ builder:
 
 toolchain: builder $(NB)
 	$(NB) fetch
-	mkdir -p $(OUT) && rm -f $(OUT)/toolchain.tar*
-	$(RUN) /src/build/toolchain.sh
+	$(NB) toolchain --out $(OUT)
 
-verify:
-	$(RUN) /src/build/verify.sh
+verify: $(NB)
+	$(NB) verify --out $(OUT)
 
 # Same sources, different builder OS: the tarball hash must not change.
 repro:
@@ -33,8 +31,7 @@ repro:
 # Pass A: kernel build deps compiled by the toolchain in $(OUT)/toolchain.tar.zst (run `make toolchain` first).
 buildenv: builder $(NB)
 	$(NB) fetch sbom/buildenv.cdx.json
-	$(if $(ONLY),,rm -f $(OUT)/buildenv.tar*)
-	$(RUN) /src/build/buildenv.sh
+	$(NB) buildenv --toolchain $(OUT)/toolchain.tar.zst --out $(OUT) $(if $(ONLY),--only "$(ONLY)")
 
 # Stage a FROM scratch rootfs from a toolchain + buildenv tarball: $(call stage,<toolchain.tar.zst>,<buildenv.tar.zst>,<dir>,<name>)
 define stage
@@ -55,7 +52,7 @@ bootimage:
 buildenv-b: bootimage $(NB)
 	$(NB) fetch sbom/buildenv.cdx.json
 	rm -rf $(BOUT) && mkdir -p $(BOUT) && cp $(OUT)/toolchain.tar.zst $(BOUT)/
-	docker run --rm --network none --security-opt label=disable -e BOOT=/opt/nos-bootstrap -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro -v $(CURDIR)/$(BOUT):/out nos-os-boot /src/build/buildenv.sh
+	$(NB) buildenv --toolchain $(OUT)/toolchain.tar.zst --out $(BOUT) --image nos-os-boot --boot /opt/nos-bootstrap
 
 # The shipped kernel build environment: toolchain + pass-B buildenv, nothing else.
 image:
@@ -63,17 +60,19 @@ image:
 	docker build -q -f docker/buildenv.Dockerfile -t nos-os-buildenv $(OUT)/imgfs
 
 # Kernel host tools (kconfig, objtool, sign-file) build inside the shipped image, offline.
-kernel-smoke:
-	docker run --rm --network none --security-opt label=disable -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro nos-os-buildenv /src/build/kernel-smoke.sh
+kernel-smoke: $(NB)
+	$(NB) kernel-smoke
 
 # Kernel + GRUB, built offline in the shipped image. Output: $(OUT)/boot/{bzImage,System.map,config,grubx64.efi,SHA256SUMS}
-BOOTRUN = docker run --rm --network none --security-opt label=disable $(if $(CREDS),-v $(CREDS):/creds:ro -e CREDS=/creds) -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro -v $(CURDIR)/$(OUT)/boot:/out/boot nos-os-buildenv
 kernel: $(NB)
-	$(NB) fetch && mkdir -p $(OUT)/boot && $(BOOTRUN) /src/build/kernel.sh
+	$(NB) fetch
+	$(NB) kernel --out $(OUT)/boot
 grub: $(NB)
-	$(NB) fetch sbom/boot.cdx.json && mkdir -p $(OUT)/boot && $(BOOTRUN) /src/build/grub.sh
+	$(NB) fetch sbom/boot.cdx.json
+	$(NB) grub --out $(OUT)/boot
 rootfs: $(NB)
-	$(NB) fetch sbom/rootfs.cdx.json && mkdir -p $(OUT)/boot && $(BOOTRUN) /src/build/initramfs.sh
+	$(NB) fetch sbom/rootfs.cdx.json
+	$(NB) initramfs --out $(OUT)/boot --creds $(or $(CREDS),image)
 boot: kernel grub rootfs
 	cd $(OUT)/boot && sha256sum bzImage System.map config grubx64.efi initramfs.cpio.sha256 > SHA256SUMS && cat SHA256SUMS
 

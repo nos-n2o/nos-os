@@ -1,0 +1,170 @@
+//! Stages 1-6 of the musl GCC toolchain (was build/toolchain.sh) and its self-test (was build/verify.sh).
+use crate::{docker::Session, sbom::{self, Res}};
+use std::{fs, path::Path};
+
+const TARGET: &str = "x86_64-nos-linux-musl";
+const PREFIX: &str = "/opt/nos-toolchain";
+const IMAGE: &str = "nos-os-builder";
+
+struct Sb(serde_json::Value);
+impl Sb {
+    fn comp(&self, n: &str) -> &serde_json::Value {
+        sbom::components(&self.0).iter().find(|c| c["name"] == n).unwrap_or_else(|| panic!("no component {n}"))
+    }
+    fn tarball(&self, n: &str) -> String {
+        sbom::url(self.comp(n)).unwrap().rsplit('/').next().unwrap().to_string()
+    }
+}
+
+/// unpack <name> <dest>: strip the top dir
+fn unpack(s: &Session, sb: &Sb, name: &str, dest: &str) -> Res<()> {
+    s.run(&["mkdir", "-p", dest])?;
+    s.run(&["tar", "-xf", &format!("/cache/{}", sb.tarball(name)), "-C", dest, "--strip-components=1"])
+}
+
+pub fn build(out: &str) -> Res<()> {
+    let sb = Sb(sbom::load("sbom/toolchain.cdx.json")?);
+    fs::create_dir_all(out)?;
+    for f in ["toolchain.tar.zst", "toolchain.tar.sha256"] {
+        let _ = fs::remove_file(Path::new(out).join(f));
+    }
+    let mut s = Session::start(IMAGE, &[("cache", "/cache", true)])?;
+    let sysroot = format!("{PREFIX}/{TARGET}");
+    let j = std::thread::available_parallelism()?.get().to_string();
+    let jf = format!("-j{j}");
+    let path = format!("{PREFIX}/bin:{}", s.out(&["printenv", "PATH"])?);
+    s.env("PATH", &path);
+    s.env("LC_ALL", "C");
+    s.env("TZ", "UTC");
+    // Same-path builds keep debug info and __FILE__ identical; remap anyway so the path is not baked in.
+    s.env("CFLAGS", &format!("-O2 -ffile-prefix-map=/build=. -ffile-prefix-map={PREFIX}=/opt/nos-toolchain"));
+    s.env("CXXFLAGS", "-O2 -ffile-prefix-map=/build=.");
+    s.run(&["rm", "-rf", "/build"])?;
+    s.run(&["mkdir", "-p", "/build"])?;
+    s.cwd = "/build".into();
+
+    let (prefix, target) = (format!("--prefix={PREFIX}"), format!("--target={TARGET}"));
+    let withsys = format!("--with-sysroot={sysroot}");
+    let binutils_flags = ["--disable-nls", "--disable-multilib", "--disable-werror", "--disable-gprofng", "--enable-deterministic-archives"];
+
+    println!("=== stage 1");
+    unpack(&s, &sb, "binutils", "binutils-src")?;
+    s.run(&["mkdir", "binutils-build"])?;
+    s.cwd = "/build/binutils-build".into();
+    let mut a = vec!["../binutils-src/configure", &prefix, &target, &withsys];
+    a.extend(binutils_flags);
+    s.run(&a)?;
+    s.run(&["make", &jf])?;
+    s.run(&["make", "install"])?;
+    s.cwd = "/build".into();
+
+    println!("=== stage 2");
+    unpack(&s, &sb, "linux", "linux-src")?;
+    s.run(&["make", "-C", "linux-src", "ARCH=x86_64", &format!("INSTALL_HDR_PATH={sysroot}/usr"), "headers_install"])?;
+
+    // gcc source with gmp/mpfr/mpc/isl built in-tree (no host libs)
+    unpack(&s, &sb, "gcc", "gcc-src")?;
+    for l in ["gmp", "mpfr", "mpc", "isl"] {
+        unpack(&s, &sb, l, &format!("gcc-src/{l}"))?;
+    }
+    let build_sysroot = format!("--with-build-sysroot={sysroot}");
+    let gcc_common: Vec<&str> = vec![&prefix, &target, &withsys, &build_sysroot, "--disable-nls", "--disable-multilib", "--disable-bootstrap",
+        "--disable-werror", "--disable-plugin", "--disable-lto", "--disable-libsanitizer", "--with-pkgversion=nos-os"];
+    let in_dir = |s: &mut Session, d: &str| -> Res<()> {
+        s.cwd = "/build".into();
+        s.run(&["mkdir", d])?;
+        s.cwd = format!("/build/{d}");
+        Ok(())
+    };
+    let configure_gcc = |s: &Session, extra: &[&str]| -> Res<()> {
+        let mut a = vec!["../gcc-src/configure"];
+        a.extend(&gcc_common);
+        a.extend(extra);
+        s.run(&a)
+    };
+
+    println!("=== stage 3");
+    in_dir(&mut s, "gcc-stage1")?;
+    configure_gcc(&s, &["--enable-languages=c", "--without-headers", "--with-newlib", "--disable-shared", "--disable-threads",
+        "--disable-libatomic", "--disable-libgomp", "--disable-libquadmath", "--disable-libssp"])?;
+    s.run(&["make", &jf, "all-gcc", "all-target-libgcc"])?;
+    s.run(&["make", "install-gcc", "install-target-libgcc"])?;
+
+    println!("=== stage 4");
+    s.cwd = "/build".into();
+    unpack(&s, &sb, "musl", "musl-src")?;
+    s.cwd = "/build/musl-src".into();
+    s.run(&["./configure", "--prefix=/usr", &target, &format!("CC={TARGET}-gcc"), &format!("CROSS_COMPILE={TARGET}-"), "--enable-static"])?;
+    s.run(&["make", &jf])?;
+    s.run(&["make", "install", &format!("DESTDIR={sysroot}")])?;
+
+    println!("=== stage 5");
+    in_dir(&mut s, "gcc-final")?;
+    configure_gcc(&s, &["--enable-languages=c,c++", "--enable-shared", "--enable-threads=posix", "--disable-libsanitizer"])?;
+    s.run(&["make", &jf])?;
+    s.run(&["make", "install"])?;
+
+    println!("=== stage 6");
+    // Rebuild binutils + gcc as musl-hosted binaries with the toolchain just built, so nothing in the result was compiled
+    // by the builder's own gcc/glibc (that is what makes it builder-agnostic).
+    let build_triple = s.out(&["gcc", "-dumpmachine"])?;
+    let s2 = "/stage2";
+    s.env("LDFLAGS", "--static"); // libtool eats a plain -static; only the stage-6 (shipped) binaries need it
+    let (b, h) = (format!("--build={build_triple}"), format!("--host={TARGET}"));
+    in_dir(&mut s, "binutils2")?;
+    let mut a = vec!["../binutils-src/configure", &prefix, &b, &h, &target, &withsys];
+    a.extend(binutils_flags);
+    s.run(&a)?;
+    s.run(&["make", &jf])?;
+    s.run(&["make", "install", &format!("DESTDIR={s2}")])?;
+    in_dir(&mut s, "gcc2")?;
+    configure_gcc(&s, &[&b, &h, "--enable-languages=c,c++", "--enable-shared", "--enable-threads=posix"])?;
+    s.run(&["make", &jf])?;
+    s.run(&["make", "install", &format!("DESTDIR={s2}")])?;
+    s.cwd = "/build".into();
+    // musl + kernel headers from stage 4 (libgcc/libstdc++ from stage 6 win)
+    s.run(&["cp", "-an", &format!("{sysroot}/."), &format!("{s2}{sysroot}/")])?;
+    s.run(&["rm", "-rf", &format!("{s2}{PREFIX}/share/man"), &format!("{s2}{PREFIX}/share/info")])?;
+
+    // Pack deterministically.
+    // ponytail: the shell version meant to strip binaries here but `$TARGET` was unset inside its `sh -c`, so nothing was ever
+    // stripped and every published hash (15cb74b0) is of unstripped binaries. Kept as is for hash parity; stripping is an
+    // improvement that re-baselines every downstream hash (`find <stage2> -type f -perm -u+x -exec <target>-strip --strip-unneeded {} ;`).
+    // The canonical hash is of the uncompressed tar: zstd output varies between zstd versions on different builders.
+    let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
+    let sum = s.stream_hashed_zst(
+        &["tar", "--sort=name", &format!("--mtime=@{epoch}"), "--owner=0", "--group=0", "--numeric-owner", "-cf", "-", "-C", s2, "opt/nos-toolchain"],
+        &Path::new(out).join("toolchain.tar.zst"),
+    )?;
+    let line = format!("{sum}  toolchain.tar\n");
+    fs::write(Path::new(out).join("toolchain.tar.sha256"), &line)?;
+    print!("{line}");
+    Ok(())
+}
+
+/// Unpack the tarball in a fresh builder container and prove it produces a static musl binary.
+pub fn verify(out: &str) -> Res<()> {
+    let t = std::env::temp_dir().join(format!("nos-verify-{}", std::process::id()));
+    fs::create_dir_all(&t)?;
+    fs::write(t.join("h.c"), "#include <stdio.h>\nint main(void){puts(\"hello\");return 0;}\n")?;
+    fs::write(t.join("h.cc"), "#include <iostream>\nint main(){std::cout<<\"hi\\n\";}\n")?;
+    let (outp, tp) = (out.to_string(), t.to_string_lossy().into_owned());
+    let mut s = Session::start(IMAGE, &[(&outp, "/out", true), (&tp, "/t", true)])?;
+    s.run(&["tar", "-xf", "/out/toolchain.tar.zst", "-C", "/"])?;
+    let path = format!("{PREFIX}/bin:{}", s.out(&["printenv", "PATH"])?);
+    s.env("PATH", &path);
+    s.cwd = "/tmp".into();
+    s.run(&[&format!("{TARGET}-gcc"), "-static", "-O2", "/t/h.c", "-o", "h"])?;
+    s.run(&[&format!("{TARGET}-g++"), "-static", "-O2", "/t/h.cc", "-o", "hpp"])?;
+    let check = |ok: bool, what: &str| if ok { Ok(()) } else { Err(format!("verify: {what}")) };
+    check(s.out(&["./h"])? == "hello" && s.out(&["./hpp"])? == "hi", "hello programs print the wrong output")?;
+    check(!s.out(&["readelf", "-d", "h"])?.contains("NEEDED"), "h has dynamic dependencies")?;
+    let strings = s.out(&["strings", "h"])?;
+    check(!strings.contains("/build") && !strings.contains("/opt/nos-toolchain"), "builder paths in binary")?;
+    // the compiler itself must not need the builder's libs
+    let (ldd, _) = s.capture(&["ldd", &format!("{PREFIX}/bin/{TARGET}-gcc")])?;
+    check(ldd.lines().all(|l| l.contains("not a dynamic")), "compiler is dynamically linked")?;
+    let _ = fs::remove_dir_all(&t);
+    println!("verify: OK");
+    Ok(())
+}

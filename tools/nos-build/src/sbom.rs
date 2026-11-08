@@ -41,3 +41,10 @@ pub fn url(c: &Value) -> Option<&str> {
 pub fn sha(c: &Value) -> Option<&str> {
     c["hashes"].as_array()?.iter().find(|h| h["alg"] == "SHA-256")?["content"].as_str()
 }
+
+/// File name of a component's distribution tarball, e.g. "linux-6.12.116.tar.xz".
+pub fn tarball(sbom_path: &str, name: &str) -> Res<String> {
+    let doc = load(sbom_path)?;
+    let c = components(&doc).iter().find(|c| c["name"] == name).ok_or(format!("no component {name}"))?;
+    Ok(url(c).ok_or("no URL")?.rsplit('/').next().unwrap().to_string())
+}
