@@ -3,7 +3,12 @@ SUITE ?= bookworm
 OUT   ?= out
 RUN    = docker run --rm $(if $(ONLY),-e ONLY="$(ONLY)") --network none --security-opt label=disable -v $(CURDIR):/src:ro -v $(CURDIR)/cache:/cache:ro -v $(CURDIR)/$(OUT):/out nos-os-builder
 
-.PHONY: kernel grub rootfs boot-test boot builder toolchain verify repro buildenv bootimage buildenv-b image kernel-smoke
+.NOTPARALLEL:
+
+# Whole build, in order (stages are not independent). boot-test needs host QEMU/OVMF, so it stays separate.
+all: toolchain buildenv buildenv-b image boot
+
+.PHONY: all kernel grub rootfs boot-test boot builder toolchain verify repro buildenv bootimage buildenv-b image kernel-smoke
 builder:
 	docker build -q -f docker/builder.Dockerfile --build-arg BASE=$(BASE) --build-arg SUITE=$(SUITE) -t nos-os-builder .
 

@@ -41,8 +41,7 @@ sbom/*.cdx.json  ->  make toolchain      musl GCC + binutils, built twice so no 
 Host needs: `docker`, `make`, `jq`, `curl`, `zstd`, `tar`. For `boot-test` also: `qemu-system-x86_64`, OVMF, KVM, `mtools`, `sgdisk`, `ssh`, `mkpasswd`, `python3`. Output goes to `out/` (override with `OUT=`).
 
 ```
-make toolchain buildenv buildenv-b image   # once, ~1-2 h of compiling
-make boot                                  # kernel + GRUB + initramfs -> out/boot/ (+ SHA256SUMS)
+make all                                   # whole build, ~1-2 h of compiling -> out/boot/ (+ SHA256SUMS)
 make boot-test                             # boots it in QEMU, serial + ssh logins
 make kernel-smoke                          # kernel host tools build inside the shipped image
 ```
