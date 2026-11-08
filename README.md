@@ -38,7 +38,7 @@ sbom/*.cdx.json  ->  make toolchain      musl GCC + binutils, built twice so no 
 
 ## Quick start
 
-Host needs: `docker`, `make`, `jq`, `curl`, `zstd`, `tar`. For `boot-test` also: `qemu-system-x86_64`, OVMF, KVM, `mtools`, `sgdisk`, `ssh`, `mkpasswd`, `python3`. Output goes to `out/` (override with `OUT=`).
+Host needs: `docker`, `make`, `cargo` (builds the host-side driver `tools/nos-build`), `jq`, `curl`, `zstd`, `tar`. For `boot-test` also: `qemu-system-x86_64`, OVMF, KVM, `mtools`, `sgdisk`, `ssh`, `mkpasswd`, `python3`. Output goes to `out/` (override with `OUT=`).
 
 ```
 make all                                   # whole build, ~1-2 h of compiling -> out/boot/ (+ SHA256SUMS)

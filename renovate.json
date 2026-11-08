@@ -48,7 +48,7 @@
     {
       "matchManagers": ["custom.jsonata"],
       "postUpgradeTasks": {
-        "commands": ["build/sbom-bump.sh '{{{depName}}}' '{{{newVersion}}}'"],
+        "commands": ["nos-build sbom-bump '{{{depName}}}' '{{{newVersion}}}'"],
         "fileFilters": ["sbom/*.cdx.json"],
         "executionMode": "update"
       }
