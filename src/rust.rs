@@ -158,21 +158,15 @@ fn musl(s: &mut Session, prev: &str, jobs: &str, out: &str) -> Res<()> {
         "change-id = \"ignore\"\n[build]\nbuild = \"{HOST}\"\nhost = [\"{MUSL}\"]\ntarget = [\"{MUSL}\"]\nrustc = \"{prev}/bin/rustc\"\ncargo = \"{prev}/bin/cargo\"\nvendor = true\ndocs = false\ncompiler-docs = false\nsubmodules = false\njobs = {jobs}\ncargo-native-static = true\n\
          [llvm]\ndownload-ci-llvm = false\nninja = false\ntargets = \"X86\"\nexperimental-targets = \"\"\nstatic-libstdcpp = true\n\
          [rust]\nchannel = \"stable\"\ndownload-rustc = false\nremap-debuginfo = true\nllvm-libunwind = \"in-tree\"\n\
+         [install]\nprefix = \"/opt/rust\"\nsysconfdir = \"etc\"\n\
          [target.{MUSL}]\ncc = \"{TC}/bin/x86_64-nos-linux-musl-gcc\"\ncxx = \"{TC}/bin/x86_64-nos-linux-musl-g++\"\nar = \"{TC}/bin/ar\"\nranlib = \"{TC}/bin/ranlib\"\nlinker = \"{TC}/bin/x86_64-nos-linux-musl-gcc\"\nmusl-root = \"{t}\"\ncrt-static = false\n"), "644")?;
     s.cwd = src.clone();
     let ld = format!("{prev}/lib/rustlib/{HOST}/lib:{prev}/lib");
-    ui::begin(&format!("rustc {v} (musl host): x.py build --stage 2 (two LLVMs, slow)"));
-    s.run_env(&["python3", "./x.py", "build", "--stage", "2", "library", "compiler/rustc", "src/tools/cargo"], &[("LD_LIBRARY_PATH", &ld), ("SOURCE_DATE_EPOCH", "1")])?;
-    ui::begin(&format!("rustc {v} (musl host): collect"));
-    let b = format!("{src}/build/{MUSL}");
-    let dest = format!("{stage}/opt/rust");
-    s.run(&["mkdir", "-p", &format!("{stage}/opt")])?;
-    s.run(&["cp", "-a", &format!("{b}/stage2"), &dest])?;
-    let cargo = s.out(&["find", &format!("{src}/build"), "-maxdepth", "3", "-path", "*/stage2-tools-bin/cargo", "-type", "f"])?;
-    let cargo = cargo.lines().next().ok_or("no cargo binary after x.py")?.to_string();
-    s.run(&["cp", &cargo, &format!("{dest}/bin/cargo")])?;
+    // `install` (not `build`): only it puts rust-std for the musl target into the sysroot next to rustc and cargo.
+    ui::begin(&format!("rustc {v} (musl host): x.py install --stage 2 (two LLVMs, slow)"));
+    s.run_env(&["python3", "./x.py", "install", "--stage", "2", "library/std", "compiler/rustc", "cargo"], &[("LD_LIBRARY_PATH", &ld), ("SOURCE_DATE_EPOCH", "1"), ("DESTDIR", stage)])?;
     s.cwd = "/build".into();
-    s.run(&["rm", "-rf", &src])?;
+    // ponytail: the 10 GB source tree is kept (also on success) so a later fix does not redo the build; delete <out>/rust/work/musl-src-* to reclaim.
     pack(s, out)
 }
 

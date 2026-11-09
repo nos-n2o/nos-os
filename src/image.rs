@@ -72,6 +72,14 @@ pub fn image(out: &str, bout: &str) -> Res<()> {
     ui::begin("nos-os-buildenv image");
     let dir = format!("{out}/imgfs");
     stage(&format!("{out}/toolchain.tar.zst"), &format!("{bout}/buildenv.tar.zst"), &dir, "nos-buildenv")?;
+    // Build-only Rust layer (nos-build rust): /opt/rust is musl-hosted, so it needs the musl loader and a `cc` to link with.
+    let rust = format!("{out}/rust.tar.zst");
+    if Path::new(&rust).exists() {
+        untar(&rust, &dir, &[])?;
+        fs::create_dir_all(format!("{dir}/lib"))?;
+        symlink("/opt/nos-toolchain/x86_64-nos-linux-musl/usr/lib/libc.so", format!("{dir}/lib/ld-musl-x86_64.so.1"))?;
+        symlink("/opt/nos-toolchain/bin/x86_64-nos-linux-musl-gcc", format!("{dir}/usr/bin/cc"))?;
+    }
     host(Command::new("docker").args(["build", "-q", "-f", "docker/buildenv.Dockerfile", "-t", "nos-os-buildenv", &dir]))
 }
 

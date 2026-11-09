@@ -14,7 +14,14 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
 - Open: whether the 1.90-era std builds for musl with the cross-built stage0 (to be answered by the first real build); reproducibility needs remap flags and a rebuild comparison.
 
 ## Status
-- Phase 1 is done: `nos-build` (repo root, `cargo build --release`) is the only entry point; no Makefile and no build scripts. Every artifact hash was reproduced (docs/boot.md).
+- Phase 1 done: `nos-build` is the only entry point; every artifact hash reproduced (docs/boot.md).
+- Phase 2 done (`nos-build rust`, build image only, never the runtime image). What actually happened differs from the Phase 0 plan:
+  - mrustc 0.12.0 builds rustc **1.90.0** (glibc, in the Debian bootstrap container `nos-os-rustboot`; ~45 min). Needs `RUSTC_VERSION=1.90.0 MRUSTC_TARGET_VER=1.90 OUTDIR_SUF=-1.90.0 LIBGIT2_SYS_USE_PKG_CONFIG=1`, else it parses 1.90 sources in 1.29 mode.
+  - 1.91.1 .. 1.98.0: one `x.py build --stage 1 library compiler/rustc src/tools/cargo` per step (~16 min each), stage0 = the previous stage1 sysroot plus its cargo. Build `library`, not `library/std`: the next step needs `proc_macro` and `test`.
+  - **1.99.0 last, hosted on musl**: build=glibc, host=target=`x86_64-unknown-linux-musl`, cc/ar/linker from our toolchain mounted at `/opt/nos-toolchain`, `musl-root` = the sysroot's `usr/` (where our musl installs libc.a), `crt-static=false` (rustc_driver is a dylib), in-tree LLVM libunwind, static libstdc++, `cargo-native-static` (vendored OpenSSL/libgit2 for cargo). Use `x.py install` with `DESTDIR`: `build` leaves rust-std out of the sysroot. ~35 min, two LLVM builds.
+  - Output `out/rust.tar.zst` (`opt/rust`), hash of the uncompressed tar in `out/rust.tar.sha256`. `nos-build image` adds it to `nos-os-buildenv` with the musl loader at `/lib/ld-musl-x86_64.so.1` and `cc` -> our gcc.
+- Rust binaries built in the image are static non-PIE (`RUSTFLAGS=-C relocation-model=static`): our musl `libc.a` is not PIC, so static-pie fails to link. Fix later by building musl with `-fPIE`; that changes the toolchain hash.
+- Not done: bookworm/trixie reproducibility check of `rust.tar` (the 1.90 mrustc stage is glibc-Debian bootstrap, like gcc).
 
 ## Next
-- `sbom/rust.cdx.json` and a `nos-build rust` command (the mrustc chain), then the aws-lc-rs smoke build.
+- aws-lc-rs smoke build (Phase 3), reproducibility check.
