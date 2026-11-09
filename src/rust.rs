@@ -95,7 +95,7 @@ fn step(s: &mut Session, v: &str, prev: &str, jobs: &str) -> Res<String> {
     s.cwd = src.clone();
     let ld = format!("{prev}/lib/rustlib/{HOST}/lib:{prev}/lib");
     ui::begin(&format!("rustc {v}: x.py build --stage 1 (LLVM, compiler, std, cargo)"));
-    s.run_env(&["python3", "./x.py", "build", "--stage", "1", "library/std", "compiler/rustc", "src/tools/cargo"], &[("LD_LIBRARY_PATH", &ld)])?;
+    s.run_env(&["python3", "./x.py", "build", "--stage", "1", "library", "compiler/rustc", "src/tools/cargo"], &[("LD_LIBRARY_PATH", &ld)])?;
     ui::begin(&format!("rustc {v}: collect"));
     let b = format!("{src}/build/{HOST}");
     s.run(&["cp", "-a", &format!("{b}/stage1"), &prefix])?;
