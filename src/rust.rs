@@ -15,7 +15,7 @@ fn rustboot_image() -> Res<()> {
 }
 
 /// mrustc -> glibc rustc/cargo/libstd 1.90.0 under <out>/rust/work/mrustc/run_rustc/output-1.90.0/prefix.
-pub fn bootstrap(out: &str, base: Option<&str>, suite: Option<&str>) -> Res<()> {
+pub fn bootstrap(out: &str, base: Option<&str>, suite: Option<&str>, upto: Option<&str>) -> Res<()> {
     fetch::fetch("sbom/rust.cdx.json", "cache")?;
     image::builder(base, suite)?;
     rustboot_image()?;
@@ -33,6 +33,10 @@ pub fn bootstrap(out: &str, base: Option<&str>, suite: Option<&str>) -> Res<()> 
     }
     s.cwd = "/build".into();
 
+    let prefix90 = format!("/build/mrustc/run_rustc/output-{VER}/prefix");
+    if s.capture(&["test", "-x", &format!("{prefix90}/bin/rustc")])?.1 {
+        return chain(&mut s, &prefix90, &jobs, upto); // stage 1 already done
+    }
     ui::begin("mrustc: unpack, patch rustc 1.90.0 source");
     let have = s.capture(&["test", "-e", "/build/mrustc/rustc-1.90.0-src/dl-version"])?.1;
     if !have {
@@ -53,9 +57,68 @@ pub fn bootstrap(out: &str, base: Option<&str>, suite: Option<&str>) -> Res<()> 
     s.run(&["make", "-C", "run_rustc", &v, &j])?;
 
     ui::begin("check rustc 1.90.0");
-    let rustc = format!("/build/mrustc/run_rustc/output-{VER}/prefix/bin/rustc");
-    let ver = s.out(&[&rustc, "--version"])?;
+    let ver = s.out(&[&format!("{prefix90}/bin/rustc"), "--version"])?;
     ui::end();
     println!("{ver}");
+    chain(&mut s, &prefix90, &jobs, upto)
+}
+
+/// The rustc versions after 1.90.0 in the SBOM, in chain order, minus the last (1.99.0 is built for musl, separately).
+fn versions() -> Res<Vec<String>> {
+    let doc = sbom::load("sbom/rust.cdx.json")?;
+    let mut v: Vec<(u32, String)> = sbom::components(&doc).iter().filter(|c| c["name"] == "rustc")
+        .map(|c| (c["properties"][0]["value"].as_str().unwrap().parse().unwrap(), c["version"].as_str().unwrap().to_string())).collect();
+    v.sort();
+    Ok(v.into_iter().skip(1).map(|x| x.1).collect())
+}
+
+const HOST: &str = "x86_64-unknown-linux-gnu";
+
+/// One chain step: build rustc `v` (glibc) with the compiler in `prev` as stage0 (bootstrap-only: stage 1 is enough to be the next stage0).
+/// Result: /build/chain/prefix-<v> with bin/rustc, bin/cargo, lib/. ponytail: LLVM is rebuilt in every step; share one if the steps get too slow.
+fn step(s: &mut Session, v: &str, prev: &str, jobs: &str) -> Res<String> {
+    let prefix = format!("/build/chain/prefix-{v}");
+    if s.capture(&["test", "-x", &format!("{prefix}/bin/cargo")])?.1 {
+        return Ok(prefix);
+    }
+    let tarball = sbom::tarball_ver("sbom/rust.cdx.json", "rustc", v)?;
+    ui::begin(&format!("rustc {v}: unpack"));
+    s.cwd = "/build".into();
+    s.run(&["mkdir", "-p", "/build/chain"])?;
+    let src = format!("/build/chain/rustc-{v}-src");
+    s.run(&["rm", "-rf", &src, &prefix])?;
+    s.run(&["tar", "-xzf", &format!("/cache/{tarball}"), "-C", "/build/chain"])?;
+    s.write_file(&format!("{src}/bootstrap.toml"), &format!(
+        "change-id = \"ignore\"\n[build]\nrustc = \"{prev}/bin/rustc\"\ncargo = \"{prev}/bin/cargo\"\nvendor = true\ndocs = false\ncompiler-docs = false\nsubmodules = false\njobs = {jobs}\n\
+         [llvm]\ndownload-ci-llvm = false\nninja = false\ntargets = \"X86\"\nexperimental-targets = \"\"\n\
+         [rust]\nchannel = \"stable\"\ndownload-rustc = false\n"), "644")?;
+    s.cwd = src.clone();
+    let ld = format!("{prev}/lib/rustlib/{HOST}/lib:{prev}/lib");
+    ui::begin(&format!("rustc {v}: x.py build --stage 1 (LLVM, compiler, std, cargo)"));
+    s.run_env(&["python3", "./x.py", "build", "--stage", "1", "library/std", "compiler/rustc", "src/tools/cargo"], &[("LD_LIBRARY_PATH", &ld)])?;
+    ui::begin(&format!("rustc {v}: collect"));
+    let b = format!("{src}/build/{HOST}");
+    s.run(&["cp", "-a", &format!("{b}/stage1"), &prefix])?;
+    let cargo = s.out(&["find", &b, "-maxdepth", "2", "-path", "*-tools-bin/cargo", "-type", "f"])?;
+    let cargo = cargo.lines().next().ok_or("no cargo binary after x.py")?.to_string();
+    s.run(&["cp", &cargo, &format!("{prefix}/bin/cargo")])?;
+    s.cwd = "/build".into(); // not inside the tree about to be removed
+    s.run(&["rm", "-rf", &src])?;
+    let ver = s.out(&[&format!("{prefix}/bin/rustc"), "--version"])?;
+    ui::end();
+    println!("{ver}");
+    Ok(prefix)
+}
+
+fn chain(s: &mut Session, start: &str, jobs: &str, upto: Option<&str>) -> Res<()> {
+    let all = versions()?;
+    let glibc = &all[..all.len() - 1];
+    let mut prev = start.to_string();
+    for v in glibc {
+        prev = step(s, v, &prev, jobs)?;
+        if upto == Some(v.as_str()) {
+            break;
+        }
+    }
     Ok(())
 }

@@ -43,6 +43,12 @@ pub fn sha(c: &Value) -> Option<&str> {
 }
 
 /// File name of a component's distribution tarball, e.g. "linux-6.12.116.tar.xz".
+pub fn tarball_ver(sbom: &str, name: &str, version: &str) -> Res<String> {
+    let doc = load(sbom)?;
+    let c = components(&doc).iter().find(|c| c["name"] == name && c["version"] == version).ok_or(format!("{name} {version} not in {sbom}"))?;
+    Ok(url(c).ok_or("no URL")?.rsplit('/').next().unwrap().to_string())
+}
+
 pub fn tarball(sbom_path: &str, name: &str) -> Res<String> {
     let doc = load(sbom_path)?;
     let c = components(&doc).iter().find(|c| c["name"] == name).ok_or(format!("no component {name}"))?;

@@ -24,7 +24,7 @@ const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the r
   kernel | grub | initramfs [--out D] [--creds C]   offline in nos-os-buildenv, into <out>/boot
   boot        [--out D] [--creds C]            kernel + grub + initramfs + SHA256SUMS
   boot-test   [--out D]                        QEMU/OVMF boot and login test (needs host qemu, OVMF, mtools, ...)
-  rust        [--out D]                        Rust compiler chain (in progress: mrustc -> rustc 1.90.0); docs/rust.md
+  rust        [--out D] [--upto V]              Rust compiler chain (in progress: mrustc -> rustc 1.90.0); docs/rust.md
   kernel-smoke                                 kernel host tools build inside the shipped image
   repro                                        toolchain built under bookworm and trixie: hashes must match
   sbom-update [--apply] [--only NAME]          list (or apply) newer upstream releases of the SBOM components
@@ -45,7 +45,7 @@ fn dispatch(a: &[String]) -> Res<()> {
         "fetch" => fetch::fetch(a.get(1).map_or("sbom/toolchain.cdx.json", |s| s), a.get(2).map_or("cache", |s| s)),
         "sbom-bump" => fetch::bump(a.get(1).ok_or(USAGE)?, a.get(2).ok_or(USAGE)?),
         "sbom-update" => image::sbom_update(out, a.iter().any(|x| x == "--apply"), opt(a, "--only")),
-        "rust" => rust::bootstrap(out, base, suite),
+        "rust" => rust::bootstrap(out, base, suite, opt(a, "--upto")),
         "all" => image::all(out, base, suite, creds),
         "builder" => image::builder(base, suite),
         "toolchain" => image::builder(base, suite).and_then(|_| toolchain::build(out)),
