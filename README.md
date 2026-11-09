@@ -82,6 +82,7 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 | Toolchain tar | `15cb74b0` | bookworm vs trixie builders |
 | Buildenv (pass B) tar | `828053e5` | two reruns + build from a trixie pass A |
 | `initramfs.cpio` | `c66f050c` | rebuild + build through the trixie chain |
+| Rust `rust.tar` (1.99.0, musl host) | `6393671d` | final step rebuilt from scratch (same glibc stage0) |
 | `bzImage` / `grubx64.efi` | `81132fde` / `fe320fb8` | rebuild (current config); the bookworm/trixie-chain check ran on the previous config, and both chains produce identical toolchain and buildenv tars |
 
 Hashes are of the uncompressed tar/cpio because zstd output differs between zstd versions.

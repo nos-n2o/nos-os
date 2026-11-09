@@ -21,7 +21,8 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
   - **1.99.0 last, hosted on musl**: build=glibc, host=target=`x86_64-unknown-linux-musl`, cc/ar/linker from our toolchain mounted at `/opt/nos-toolchain`, `musl-root` = the sysroot's `usr/` (where our musl installs libc.a), `crt-static=false` (rustc_driver is a dylib), in-tree LLVM libunwind, static libstdc++, `cargo-native-static` (vendored OpenSSL/libgit2 for cargo). Use `x.py install` with `DESTDIR`: `build` leaves rust-std out of the sysroot. ~35 min, two LLVM builds.
   - Output `out/rust.tar.zst` (`opt/rust`), hash of the uncompressed tar in `out/rust.tar.sha256`. `nos-build image` adds it to `nos-os-buildenv` with the musl loader at `/lib/ld-musl-x86_64.so.1` and `cc` -> our gcc.
 - Rust binaries built in the image are static non-PIE (`RUSTFLAGS=-C relocation-model=static`): our musl `libc.a` is not PIC, so static-pie fails to link. Fix later by building musl with `-fPIE`; that changes the toolchain hash.
-- Not done: bookworm/trixie reproducibility check of `rust.tar` (the 1.90 mrustc stage is glibc-Debian bootstrap, like gcc).
+- Checked: the final 1.99.0 musl step rebuilt from scratch (source and build tree deleted, same glibc 1.98.0 stage0) gives the identical `rust.tar` hash `6393671d…`.
+- Not checked: the whole chain from mrustc again, and bookworm vs trixie bootstraps (the glibc stages are Debian-built, like gcc in the toolchain).
 
 - Phase 3 done: `nos-build rust-smoke` vendors `smoke/` (an aws-lc-rs crate, lock committed) on the host with `cargo vendor` (the only network step) and builds + runs it in `nos-os-buildenv` with `--network none`. aws-lc-sys builds with the image's gcc, no cmake needed; the SHA-256 of "abc" comes out right.
 
