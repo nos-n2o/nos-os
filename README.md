@@ -48,6 +48,7 @@ alias nos-build=target/release/nos-build   # or: cargo run --release -- <command
 nos-build all                              # whole build, ~1-2 h of compiling -> out/boot/ (+ SHA256SUMS)
 nos-build boot-test                        # boots it in QEMU, serial + ssh logins
 nos-build rust                             # mrustc -> rustc 1.90 -> ... -> 1.99.0 (musl host), ~5 h; out/rust.tar.zst, then `nos-build image`
+nos-build rust-smoke                       # offline build of an aws-lc-rs crate with that rustc
 nos-build kernel-smoke                     # kernel host tools build inside the shipped image
 nos-build repro                            # toolchain built twice (bookworm, trixie builders): hashes must match
 nos-build sbom-update                      # list newer upstream releases for the SBOM (--apply to apply)

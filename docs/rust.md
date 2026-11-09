@@ -23,5 +23,7 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
 - Rust binaries built in the image are static non-PIE (`RUSTFLAGS=-C relocation-model=static`): our musl `libc.a` is not PIC, so static-pie fails to link. Fix later by building musl with `-fPIE`; that changes the toolchain hash.
 - Not done: bookworm/trixie reproducibility check of `rust.tar` (the 1.90 mrustc stage is glibc-Debian bootstrap, like gcc).
 
+- Phase 3 done: `nos-build rust-smoke` vendors `smoke/` (an aws-lc-rs crate, lock committed) on the host with `cargo vendor` (the only network step) and builds + runs it in `nos-os-buildenv` with `--network none`. aws-lc-sys builds with the image's gcc, no cmake needed; the SHA-256 of "abc" comes out right.
+
 ## Next
-- aws-lc-rs smoke build (Phase 3), reproducibility check.
+- Reproducibility check of `rust.tar` (rebuild + bookworm/trixie), then NOS itself on musl.

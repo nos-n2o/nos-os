@@ -181,3 +181,35 @@ fn pack(s: &mut Session, out: &str) -> Res<()> {
     println!("rust.tar {sum}");
     Ok(())
 }
+
+/// Phase 3: build a crate that uses aws-lc-rs (as NOS does) inside nos-os-buildenv, offline. Dependencies are vendored on the host
+/// (cargo vendor, the only network step) into <out>/smoke; the container has --network none.
+pub fn smoke(out: &str) -> Res<()> {
+    let d = format!("{out}/smoke");
+    // vendor outside the repo tree: the repo's .cargo/config.toml (offline, vendored nos-build deps) would apply under <out>
+    let tmp = std::env::temp_dir().join(format!("nos-smoke-{}", std::process::id()));
+    ui::begin("rust-smoke: vendor aws-lc-rs on the host");
+    let _ = fs::remove_dir_all(&d);
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("src"))?;
+    for f in ["Cargo.toml", "Cargo.lock", "src/main.rs"] {
+        fs::copy(format!("smoke/{f}"), tmp.join(f))?;
+    }
+    let o = Command::new("cargo").args(["vendor", "--locked", "vendor"]).current_dir(&tmp).stderr(ui::err()).output()?;
+    if !o.status.success() { return Err("cargo vendor failed".into()); }
+    let st = Command::new("cp").arg("-a").arg(&tmp).arg(&d).status()?; // keeps the vendor tree as is
+    let _ = fs::remove_dir_all(&tmp);
+    if !st.success() { return Err("copy smoke dir failed".into()); }
+    fs::create_dir_all(format!("{d}/.cargo"))?;
+    fs::write(format!("{d}/.cargo/config.toml"), String::from_utf8_lossy(&o.stdout).to_string() + "[net]\noffline = true\n")?;
+    let m = fs::metadata(".")?;
+    let mut s = Session::start_as("nos-os-buildenv", &[(&fs::canonicalize(&d)?.to_string_lossy(), "/smoke", false)], Some(&format!("{}:{}", m.uid(), m.gid())))?;
+    s.env("HOME", "/tmp");
+    s.cwd = "/smoke".into();
+    ui::begin("rust-smoke: cargo build --release (offline)");
+    s.run(&["cargo", "build", "--release", "--offline", "--locked"])?;
+    let r = s.out(&["/smoke/target/release/smoke"])?;
+    ui::end();
+    println!("rust-smoke: OK ({r})");
+    Ok(())
+}
