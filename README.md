@@ -79,11 +79,13 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 
 | Artifact | SHA-256 (start) | Checked |
 |---|---|---|
-| Toolchain tar | `15cb74b0` | bookworm vs trixie builders |
+| Toolchain tar | `f9c72945` | rebuilt after musl `-fPIE` (was `15cb74b0`); bookworm vs trixie not re-run yet |
 | Buildenv (pass B) tar | `828053e5` | two reruns + build from a trixie pass A |
 | `initramfs.cpio` | `c66f050c` | rebuild + build through the trixie chain |
-| Rust `rust.tar` (1.99.0, musl host) | `6393671d` | final step rebuilt from scratch (same glibc stage0) |
+| Rust `rust.tar` (1.99.0, musl host) | `9d6e88a9` | on the new toolchain (`6393671d` before; that one was rebuilt twice identically) |
 | `bzImage` / `grubx64.efi` | `81132fde` / `fe320fb8` | rebuild (current config); the bookworm/trixie-chain check ran on the previous config, and both chains produce identical toolchain and buildenv tars |
+
+The buildenv, initramfs, bzImage and grubx64.efi rows below predate the PIC toolchain and are stale until `nos-build all` is re-run.
 
 Hashes are of the uncompressed tar/cpio because zstd output differs between zstd versions.
 

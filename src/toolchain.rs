@@ -95,7 +95,7 @@ pub fn build(out: &str) -> Res<()> {
     s.cwd = "/build".into();
     unpack(&s, &sb, "musl", "musl-src")?;
     s.cwd = "/build/musl-src".into();
-    s.run(&["./configure", "--prefix=/usr", &target, &format!("CC={TARGET}-gcc"), &format!("CROSS_COMPILE={TARGET}-"), "--enable-static"])?;
+    s.run(&["./configure", "--prefix=/usr", &target, &format!("CC={TARGET}-gcc"), &format!("CROSS_COMPILE={TARGET}-"), "--enable-static", "CFLAGS=-fPIE"])?; // PIC libc.a: static-pie programs (Rust musl targets default to it) link against it
     s.run(&["make", &jf])?;
     s.run(&["make", "install", &format!("DESTDIR={sysroot}")])?;
 

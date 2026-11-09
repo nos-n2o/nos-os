@@ -3,6 +3,5 @@
 FROM scratch
 ARG ROOT=nos-buildenv
 COPY . /
-ENV PATH=/opt/${ROOT}/bin:/opt/rust/bin:/opt/nos-toolchain/bin:/bin:/usr/bin RUSTFLAGS="-C relocation-model=static" LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1700000000
+ENV PATH=/opt/${ROOT}/bin:/opt/rust/bin:/opt/nos-toolchain/bin:/bin:/usr/bin LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1700000000
 WORKDIR /root
-# ponytail: static (non-PIE) Rust binaries because the toolchain musl libc.a is not PIC; drop RUSTFLAGS once musl is built with -fPIE (static-pie).
