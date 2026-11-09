@@ -27,6 +27,10 @@ pub fn bootstrap(out: &str, base: Option<&str>, suite: Option<&str>) -> Res<()> 
     let jobs = std::thread::available_parallelism()?.get().min(8).to_string();
     let mut s = Session::start_as("nos-os-rustboot", &[(&work, "/build", false), ("cache", "/cache", true)], Some(&format!("{}:{}", m.uid(), m.gid())))?;
     s.env("HOME", "/tmp");
+    // The environment of mrustc's own build-1.90.0.sh: without MRUSTC_TARGET_VER it parses 1.90 sources in 1.29 mode.
+    for (k, v) in [("RUSTC_VERSION", VER), ("MRUSTC_TARGET_VER", "1.90"), ("OUTDIR_SUF", "-1.90.0"), ("LIBGIT2_SYS_USE_PKG_CONFIG", "1")] {
+        s.env(k, v);
+    }
     s.cwd = "/build".into();
 
     ui::begin("mrustc: unpack, patch rustc 1.90.0 source");

@@ -67,6 +67,267 @@
           "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
         }
       ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/rustc@1.91.1",
+      "name": "rustc",
+      "version": "1.91.1",
+      "purl": "pkg:generic/rustc@1.91.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "38dce205d39f61571261f0444237a1ce9efecb970e760d8ec4d957af5b445723"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://static.rust-lang.org/dist/rustc-1.91.1-src.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "3"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/rustc@1.92.0",
+      "name": "rustc",
+      "version": "1.92.0",
+      "purl": "pkg:generic/rustc@1.92.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9e0d2ca75c7e275fdc758255bf4b03afb3d65d1543602746907c933b6901c3b8"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://static.rust-lang.org/dist/rustc-1.92.0-src.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "4"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/rustc@1.93.0",
+      "name": "rustc",
+      "version": "1.93.0",
+      "purl": "pkg:generic/rustc@1.93.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "69112bd83c321943ffc390b7db2f59ef3febb95dac700f67c2156fbf6b50a705"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://static.rust-lang.org/dist/rustc-1.93.0-src.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "5"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/rustc@1.94.0",
+      "name": "rustc",
+      "version": "1.94.0",
+      "purl": "pkg:generic/rustc@1.94.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b83f921cd3f321ff614f9c06a8b870d89299fc02888b48a5549683a36823474c"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://static.rust-lang.org/dist/rustc-1.94.0-src.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "6"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/rustc@1.95.0",
+      "name": "rustc",
+      "version": "1.95.0",
+      "purl": "pkg:generic/rustc@1.95.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ea9b82a83e46967537c3569ce9d6fa16811c043a96e651376c349e70241ca515"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://static.rust-lang.org/dist/rustc-1.95.0-src.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "7"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/rustc@1.96.0",
+      "name": "rustc",
+      "version": "1.96.0",
+      "purl": "pkg:generic/rustc@1.96.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e90a9eb153b2948afac840dbe9d77b64e376706f2864387ee7717f7450043b44"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://static.rust-lang.org/dist/rustc-1.96.0-src.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "8"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/rustc@1.97.0",
+      "name": "rustc",
+      "version": "1.97.0",
+      "purl": "pkg:generic/rustc@1.97.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1c0855d8982a0fb1d0321b6054b55b732d3b1d17c846841eb7fd0ab37bf276f8"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://static.rust-lang.org/dist/rustc-1.97.0-src.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "9"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/rustc@1.98.0",
+      "name": "rustc",
+      "version": "1.98.0",
+      "purl": "pkg:generic/rustc@1.98.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b226aef375ffbe9fbe2b85fde996b50716d59d55268e240d052396534b75e929"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://static.rust-lang.org/dist/rustc-1.98.0-src.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "10"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/rustc@1.99.0",
+      "name": "rustc",
+      "version": "1.99.0",
+      "purl": "pkg:generic/rustc@1.99.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2035e4077b834a42ff8afd07f277ae3f06340098b86b1d2843aa234b4cfcae67"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://static.rust-lang.org/dist/rustc-1.99.0-src.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "11"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        }
+      ]
     }
   ]
 }
