@@ -25,7 +25,15 @@ pub fn bootstrap(out: &str, base: Option<&str>, suite: Option<&str>, upto: Optio
     let m = fs::metadata(".")?; // run as the repo owner so the host can delete the work dir
     // ponytail: 8 jobs; rustc's generated C needs several GB per compiler process. Raise with more RAM.
     let jobs = std::thread::available_parallelism()?.get().min(8).to_string();
-    let mut s = Session::start_as("nos-os-rustboot", &[(&work, "/build", false), ("cache", "/cache", true)], Some(&format!("{}:{}", m.uid(), m.gid())))?;
+    let tc = format!("{out}/rust/tc"); // our musl toolchain, extracted for the final step
+    if !std::path::Path::new(&format!("{tc}/opt/nos-toolchain/bin")).exists() {
+        fs::create_dir_all(&tc)?;
+        let mut z = Command::new("zstd").args(["-dc", &format!("{out}/toolchain.tar.zst")]).stdout(std::process::Stdio::piped()).spawn().map_err(|e| format!("zstd: {e}"))?;
+        let st = Command::new("tar").args(["-x", "-C", &tc]).stdin(z.stdout.take().unwrap()).status()?;
+        if !st.success() || !z.wait()?.success() { return Err("toolchain extract failed (run nos-build toolchain first)".into()); }
+    }
+    let tcm = format!("{tc}/opt/nos-toolchain");
+    let mut s = Session::start_as("nos-os-rustboot", &[(&work, "/build", false), ("cache", "/cache", true), (&tcm, TC, true)], Some(&format!("{}:{}", m.uid(), m.gid())))?;
     s.env("HOME", "/tmp");
     // The environment of mrustc's own build-1.90.0.sh: without MRUSTC_TARGET_VER it parses 1.90 sources in 1.29 mode.
     for (k, v) in [("RUSTC_VERSION", VER), ("MRUSTC_TARGET_VER", "1.90"), ("OUTDIR_SUF", "-1.90.0"), ("LIBGIT2_SYS_USE_PKG_CONFIG", "1")] {
@@ -35,7 +43,7 @@ pub fn bootstrap(out: &str, base: Option<&str>, suite: Option<&str>, upto: Optio
 
     let prefix90 = format!("/build/mrustc/run_rustc/output-{VER}/prefix");
     if s.capture(&["test", "-x", &format!("{prefix90}/bin/rustc")])?.1 {
-        return chain(&mut s, &prefix90, &jobs, upto); // stage 1 already done
+        return chain(&mut s, &prefix90, &jobs, upto, out); // stage 1 already done
     }
     ui::begin("mrustc: unpack, patch rustc 1.90.0 source");
     let have = s.capture(&["test", "-e", "/build/mrustc/rustc-1.90.0-src/dl-version"])?.1;
@@ -60,7 +68,7 @@ pub fn bootstrap(out: &str, base: Option<&str>, suite: Option<&str>, upto: Optio
     let ver = s.out(&[&format!("{prefix90}/bin/rustc"), "--version"])?;
     ui::end();
     println!("{ver}");
-    chain(&mut s, &prefix90, &jobs, upto)
+    chain(&mut s, &prefix90, &jobs, upto, out)
 }
 
 /// The rustc versions after 1.90.0 in the SBOM, in chain order, minus the last (1.99.0 is built for musl, separately).
@@ -110,15 +118,72 @@ fn step(s: &mut Session, v: &str, prev: &str, jobs: &str) -> Res<String> {
     Ok(prefix)
 }
 
-fn chain(s: &mut Session, start: &str, jobs: &str, upto: Option<&str>) -> Res<()> {
+fn chain(s: &mut Session, start: &str, jobs: &str, upto: Option<&str>, out: &str) -> Res<()> {
     let all = versions()?;
     let glibc = &all[..all.len() - 1];
     let mut prev = start.to_string();
     for v in glibc {
         prev = step(s, v, &prev, jobs)?;
         if upto == Some(v.as_str()) {
-            break;
+            return Ok(());
         }
     }
+    musl(s, &prev, jobs, out)
+}
+
+const MUSL: &str = "x86_64-unknown-linux-musl";
+const TC: &str = "/opt/nos-toolchain";
+
+/// Final step: rustc/cargo/std for the last SBOM version, hosted on musl and linked by our musl gcc, stage0 = the glibc compiler `prev`.
+/// Result: <out>/rust.tar.zst (opt/rust) plus rust.tar.sha256 (hash of the uncompressed tar). Build image only, never the runtime image.
+fn musl(s: &mut Session, prev: &str, jobs: &str, out: &str) -> Res<()> {
+    let v = versions()?.pop().ok_or("no final rustc")?;
+    let stage = "/build/musl";
+    if s.capture(&["test", "-x", &format!("{stage}/opt/rust/bin/cargo")])?.1 {
+        return pack(s, out);
+    }
+    let tarball = sbom::tarball_ver("sbom/rust.cdx.json", "rustc", &v)?;
+    ui::begin(&format!("rustc {v} (musl host): unpack"));
+    s.cwd = "/build".into();
+    let src = format!("/build/musl-src-{v}");
+    s.run(&["rm", "-rf", stage])?;
+    // A failed run keeps its tree so the next run resumes (the 1.99.0 compiler alone takes 30+ min).
+    if !s.capture(&["test", "-d", &src])?.1 {
+        s.run(&["tar", "-xzf", &format!("/cache/{tarball}"), "-C", "/build"])?;
+        s.run(&["mv", &format!("/build/rustc-{v}-src"), &src])?;
+    }
+    let t = format!("{TC}/x86_64-nos-linux-musl/usr"); // musl installed under the sysroot's usr/
+    // ponytail: crt-static=false because rustc_driver is a dylib; the result needs /lib/ld-musl-x86_64.so.1 (the image adds it).
+    s.write_file(&format!("{src}/bootstrap.toml"), &format!(
+        "change-id = \"ignore\"\n[build]\nbuild = \"{HOST}\"\nhost = [\"{MUSL}\"]\ntarget = [\"{MUSL}\"]\nrustc = \"{prev}/bin/rustc\"\ncargo = \"{prev}/bin/cargo\"\nvendor = true\ndocs = false\ncompiler-docs = false\nsubmodules = false\njobs = {jobs}\ncargo-native-static = true\n\
+         [llvm]\ndownload-ci-llvm = false\nninja = false\ntargets = \"X86\"\nexperimental-targets = \"\"\nstatic-libstdcpp = true\n\
+         [rust]\nchannel = \"stable\"\ndownload-rustc = false\nremap-debuginfo = true\nllvm-libunwind = \"in-tree\"\n\
+         [target.{MUSL}]\ncc = \"{TC}/bin/x86_64-nos-linux-musl-gcc\"\ncxx = \"{TC}/bin/x86_64-nos-linux-musl-g++\"\nar = \"{TC}/bin/ar\"\nranlib = \"{TC}/bin/ranlib\"\nlinker = \"{TC}/bin/x86_64-nos-linux-musl-gcc\"\nmusl-root = \"{t}\"\ncrt-static = false\n"), "644")?;
+    s.cwd = src.clone();
+    let ld = format!("{prev}/lib/rustlib/{HOST}/lib:{prev}/lib");
+    ui::begin(&format!("rustc {v} (musl host): x.py build --stage 2 (two LLVMs, slow)"));
+    s.run_env(&["python3", "./x.py", "build", "--stage", "2", "library", "compiler/rustc", "src/tools/cargo"], &[("LD_LIBRARY_PATH", &ld), ("SOURCE_DATE_EPOCH", "1")])?;
+    ui::begin(&format!("rustc {v} (musl host): collect"));
+    let b = format!("{src}/build/{MUSL}");
+    let dest = format!("{stage}/opt/rust");
+    s.run(&["mkdir", "-p", &format!("{stage}/opt")])?;
+    s.run(&["cp", "-a", &format!("{b}/stage2"), &dest])?;
+    let cargo = s.out(&["find", &format!("{src}/build"), "-maxdepth", "3", "-path", "*/stage2-tools-bin/cargo", "-type", "f"])?;
+    let cargo = cargo.lines().next().ok_or("no cargo binary after x.py")?.to_string();
+    s.run(&["cp", &cargo, &format!("{dest}/bin/cargo")])?;
+    s.cwd = "/build".into();
+    s.run(&["rm", "-rf", &src])?;
+    pack(s, out)
+}
+
+fn pack(s: &mut Session, out: &str) -> Res<()> {
+    ui::begin("pack rust.tar.zst");
+    let sum = s.stream_hashed_zst(
+        &["tar", "--sort=name", "--mtime=@1", "--owner=0", "--group=0", "--numeric-owner", "-cf", "-", "-C", "/build/musl", "opt/rust"],
+        &std::path::Path::new(out).join("rust.tar.zst"),
+    )?;
+    fs::write(format!("{out}/rust.tar.sha256"), format!("{sum}  rust.tar\n"))?;
+    ui::end();
+    println!("rust.tar {sum}");
     Ok(())
 }
