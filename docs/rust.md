@@ -22,7 +22,7 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
   - Output `out/rust.tar.zst` (`opt/rust`), hash of the uncompressed tar in `out/rust.tar.sha256`. `nos-build image` adds it to `nos-os-buildenv` with the musl loader at `/lib/ld-musl-x86_64.so.1` and `cc` -> our gcc.
 - musl is built with `CFLAGS=-fPIE`, so its `libc.a` is PIC and Rust's default static-pie output links (checked: `rustc` hello is `DYN (PIE)`). Final-step `rust.tar` on this toolchain: `9d6e88a9`.
 - Checked: the final 1.99.0 musl step rebuilt from scratch (source and build tree deleted, same glibc 1.98.0 stage0) gives the identical `rust.tar` hash `6393671d…`.
-- Not checked: the whole chain from mrustc again, and bookworm vs trixie bootstraps (the glibc stages are Debian-built, like gcc in the toolchain).
+- Checked: the whole chain from mrustc (1.90.0, 1.91.1 .. 1.98.0 glibc, then 1.99.0 musl) built once on a bookworm and once on a trixie bootstrap (`nos-build rust --out out/rb --base debian:trixie-slim --suite trixie`, copy `toolchain.tar.zst` there first) gives the identical `rust.tar` `9d6e88a9…`. About 4 h each.
 
 - Phase 3 done: `nos-build rust-smoke` vendors `smoke/` (an aws-lc-rs crate, lock committed) on the host with `cargo vendor` (the only network step) and builds + runs it in `nos-os-buildenv` with `--network none`. aws-lc-sys builds with the image's gcc, no cmake needed; the SHA-256 of "abc" comes out right.
 

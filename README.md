@@ -82,7 +82,7 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 | Toolchain tar | `f9c72945` | bookworm vs trixie builders (`nos-build repro`); was `15cb74b0` before musl `-fPIE` |
 | Buildenv (pass B) tar | `9e528f13` | one full `nos-build all` (pass A `6589add3`); was `828053e5` before shared libs |
 | `initramfs.cpio` | `9d1c1efc` | rebuilt twice (dynamic sshd/bash); was `c66f050c` static |
-| Rust `rust.tar` (1.99.0, musl host) | `9d6e88a9` | on the new toolchain (`6393671d` before; that one was rebuilt twice identically) |
+| Rust `rust.tar` (1.99.0, musl host) | `9d6e88a9` | whole chain (mrustc to 1.99.0) on bookworm and on trixie bootstraps: identical |
 | `bzImage` / `grubx64.efi` | `81132fde` / `fe320fb8` | unchanged by the PIC toolchain and shared libs |
 
 Hashes are of the uncompressed tar/cpio because zstd output differs between zstd versions.
