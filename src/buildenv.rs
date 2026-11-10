@@ -26,6 +26,9 @@ pub fn build(o: &Opts) -> Res<()> {
     }
     let mut s = Session::start(&o.image, &mounts)?;
     s.run(&["tar", "-xf", "/in/toolchain.tar.zst", "-C", "/"])?;
+    // dynamic buildenv programs (bash first on PATH) need musl's loader; pass B stages it, the Debian builder does not have it
+    s.run(&["mkdir", "-p", "/lib"])?;
+    s.run(&["ln", "-sf", "/opt/nos-toolchain/x86_64-nos-linux-musl/usr/lib/libc.so", "/lib/ld-musl-x86_64.so.1"])?;
 
     let sys_path = s.out(&["printenv", "PATH"])?;
     let boot_bin = o.boot.as_ref().map(|b| format!(":{b}/bin")).unwrap_or_default();

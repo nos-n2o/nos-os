@@ -66,7 +66,7 @@ To be able to log in over ssh, add public keys to `image/authorized_keys` and op
 - **Kernel**: tinyconfig plus tracked fragments in `kernel/fragments/`: x86_64, EFI stub, serial console, virtio, the networking NOS uses (VRF, bridge, bonding, VXLAN, tc, TCP-MD5/AO, ...) and non-plugin hardening (KASLR, stack protector, FORTIFY, hardened usercopy, init-on-alloc, PTI, retpoline, seccomp). **No modules**, no BPF syscall, kexec, /dev/mem, io_uring. The build fails if a requested option does not survive Kconfig or a forbidden one (`kernel/forbidden.txt`) is on. Why each option exists: [docs/kernel.md](docs/kernel.md).
 - **GRUB**: UEFI only, one `grubx64.efi` with an explicit minimal module list and its config embedded. No module directory on disk.
 - **Init** (`init/init.c`, ~190 lines of C): mounts, optional static IP from the kernel cmdline (`nos.ip=A.B.C.D/N`, absent means no network), a compile-time service table, reaping, power signals. No config file or dependency graph on purpose. [docs/init.md](docs/init.md)
-- **ssh**: OpenSSH `sshd` only (no client, scp or sftp; no PAM), key and password login for now, host key generated at each boot. [docs/rootfs.md](docs/rootfs.md)
+- **ssh**: OpenSSH `sshd` only, dynamically linked against musl (`/lib/ld-musl-x86_64.so.1`), `libcrypto.so.3` and `libz.so.1` (no client, scp or sftp; no PAM), key and password login for now, host key generated at each boot. [docs/rootfs.md](docs/rootfs.md)
 - **Serial console**: GRUB, kernel and a login program on `ttyS0` (115200 8N1).
 
 ### Bring-up shortcuts (temporary, by design)
@@ -95,7 +95,7 @@ Things that broke reproducibility on the way, now fixed (worth knowing if you ad
 
 - **Hashes are trust-on-first-use**: they were computed from our own downloads, not checked against upstream signatures (only the kernel was compared with kernel.org's list). Tracked in [issue #1](https://github.com/nos-n2o/nos-os/issues/1).
 - Upstream releases are tracked by Renovate (PRs, never auto-merged): [docs/sbom-updates.md](docs/sbom-updates.md).
-- Everything that ships is static musl; nothing from the Debian bootstrap is in the result.
+- Shipped binaries are musl: `init` is static; bash, sshd and ssh-keygen are dynamic against the three shared objects in the initramfs `/lib`. Nothing from the Debian bootstrap is in the result.
 - Default image: no remote login possible until you provide credentials.
 
 ## Repository layout

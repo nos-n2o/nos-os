@@ -11,7 +11,7 @@ pub struct Ctx<'a> {
 
 fn flags(name: &str) -> &'static [&'static str] {
     match name {
-        "bash" => &["--without-bash-malloc", "--enable-static-link", "--disable-readline", "--disable-history", "--disable-bang-history", "--disable-progcomp", "--disable-help-builtin"],
+        "bash" => &["--without-bash-malloc", "--disable-readline", "--disable-history", "--disable-bang-history", "--disable-progcomp", "--disable-help-builtin"],
         "bison" => &["--disable-yacc"],
         "coreutils" => &["--disable-acl", "--disable-xattr", "--disable-libcap", "--without-selinux", "--disable-libsmack", "--enable-install-program=hostname"],
         "flex" => &["--disable-bootstrap"],
@@ -34,6 +34,9 @@ pub fn build(s: &Session, name: &str, c: &Ctx) -> Res<()> {
     let cflags: Vec<&str> = c.cflags.split_whitespace().collect();
     let lib = |f: &str| format!("{p}/lib/{f}");
     let inc = format!("{p}/include/");
+    // The environment's LDFLAGS=--static (everything here is static) is replaced for the components that ship shared objects.
+    let ld = format!("-L{p}/lib");
+    let dynld = [("LDFLAGS", ld.as_str())];
     let make = |a: &[&str]| -> Res<()> {
         let mut v = vec!["make", &j];
         v.extend(a);
@@ -99,7 +102,8 @@ pub fn build(s: &Session, name: &str, c: &Ctx) -> Res<()> {
             s.run(&["install", "-m", "644", "obstack.h", &inc])
         }
         "openssl" => {
-            s.run(&["./Configure", "linux-x86_64", "no-shared", "no-tests", "no-docs", "no-module", "no-afalgeng", &format!("--prefix={p}"), "--libdir=lib"])?;
+            // Shared + static: the runtime image links sshd dynamically; --static users still pick libcrypto.a.
+            s.run_env(&["./Configure", "linux-x86_64", &format!("-Wl,-rpath,{p}/lib"), "no-tests", "no-docs", "no-module", "no-afalgeng", &format!("--prefix={p}"), "--libdir=lib"], &dynld)?;
             make(&["build_sw"])?;
             s.run(&["make", "install_sw"])
         }
@@ -118,7 +122,7 @@ pub fn build(s: &Session, name: &str, c: &Ctx) -> Res<()> {
             s.run(&["make", "install"])
         }
         "zlib" => {
-            s.run(&["./configure", &format!("--prefix={p}"), "--static"])?;
+            s.run_env(&["./configure", &format!("--prefix={p}")], &dynld)?; // libz.a and libz.so
             make(&[])?;
             s.run(&["make", "install"])
         }
@@ -130,6 +134,11 @@ pub fn build(s: &Session, name: &str, c: &Ctx) -> Res<()> {
             let mut v = vec!["./configure"];
             v.extend(&gnu);
             v.extend(flags(name));
+            if name == "bash" {
+                // dynamic: the global --static would silently make it static again
+                s.run_env(&v, &dynld)?;
+                return s.run_env(&["make", &j], &dynld).and_then(|_| s.run_env(&["make", "install"], &dynld));
+            }
             s.run(&v)?;
             make(&[])?;
             s.run(&["make", "install"])

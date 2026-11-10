@@ -125,7 +125,7 @@ pub fn grub(out: &str) -> Res<()> {
     Ok(())
 }
 
-/// Static sshd (+ sshd-session, sshd-auth) and ssh-keygen installed into `dest`/usr (inside the container). No ssh client, scp, sftp,
+/// Dynamic (musl, libcrypto.so, libz.so) sshd (+ sshd-session, sshd-auth) and ssh-keygen installed into `dest`/usr (inside the container). No ssh client, scp, sftp,
 /// PAM, utmp, kerberos or security-key support.
 fn openssh(s: &mut Session, dest: &str) -> Res<()> {
     let tarball = sbom::tarball("sbom/rootfs.cdx.json", "openssh")?;
@@ -137,8 +137,9 @@ fn openssh(s: &mut Session, dest: &str) -> Res<()> {
     s.env("CC", "gcc");
     s.env("CFLAGS", "-O2 -ffile-prefix-map=/build=.");
     s.env("CPPFLAGS", &format!("-I{BUILDENV}/include"));
-    s.env("LDFLAGS", &format!("--static -L{BUILDENV}/lib"));
-    s.run_quiet(&["./configure", "--prefix=/usr", "--sysconfdir=/etc/ssh", "--libexecdir=/usr/libexec", "--with-privsep-path=/var/empty",
+    s.env("LD_LIBRARY_PATH", &format!("{BUILDENV}/lib")); // configure's test programs run before anything is installed
+    s.env("LDFLAGS", &format!("-L{BUILDENV}/lib")); // dynamic: libcrypto and libz are shared objects in the initramfs /lib
+    s.run_quiet(&["./configure", "--prefix=/usr", "--without-rpath", "--sysconfdir=/etc/ssh", "--libexecdir=/usr/libexec", "--with-privsep-path=/var/empty",
         "--without-pam", "--without-selinux", "--disable-strip", "--disable-security-key",
         "--disable-utmp", "--disable-utmpx", "--disable-wtmp", "--disable-wtmpx", "--disable-lastlog", "--disable-pututline", "--disable-pututxline",
         &format!("--with-ssl-dir={BUILDENV}"), &format!("--with-zlib={BUILDENV}")])?;
@@ -192,8 +193,13 @@ pub fn initramfs(out: &str, creds: &str) -> Res<()> {
     for d in ["proc", "sys", "run", "bin", "etc", "etc/ssh", "usr", "usr/bin", "usr/sbin", "usr/libexec", "var", "var/empty"] {
         l.push(format!("dir /{d} 0755 0 0"));
     }
-    l.extend(["dir /tmp 1777 0 0", "dir /root 0700 0 0", "dir /root/.ssh 0700 0 0", "slink /var/run /run 0777 0 0"].map(String::from));
+    l.extend(["dir /lib 0755 0 0", "dir /tmp 1777 0 0", "dir /root 0700 0 0", "dir /root/.ssh 0700 0 0", "slink /var/run /run 0777 0 0"].map(String::from));
     l.push(format!("file /init {w}/init 0755 0 0"));
+    // shared objects: musl's loader (which is also libc), libcrypto and libz
+    l.push("file /lib/ld-musl-x86_64.so.1 /opt/nos-toolchain/x86_64-nos-linux-musl/usr/lib/libc.so 0755 0 0".into());
+    l.push(format!("file /lib/libcrypto.so.3 {BUILDENV}/lib/libcrypto.so.3 0755 0 0"));
+    l.push(format!("file /lib/libz.so.1.3.1 {BUILDENV}/lib/libz.so.1.3.1 0755 0 0"));
+    l.push("slink /lib/libz.so.1 libz.so.1.3.1 0777 0 0".into());
     l.push(format!("file /bin/bash {BUILDENV}/bin/bash 0755 0 0"));
     l.push("slink /bin/sh bash 0777 0 0".into());
     l.push(format!("file /usr/sbin/sshd {w}/ssh/usr/sbin/sshd 0755 0 0"));
