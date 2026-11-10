@@ -28,5 +28,7 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
 
 - Dynamic Rust (the image default: `RUSTFLAGS=-C target-feature=-crt-static -C prefer-dynamic`): binaries link `libstd-<hash>.so` and `libc.so` (musl) dynamically; `crate-type = ["dylib"]` crates become `.so` files. `/etc/ld-musl-x86_64.path` lists the buildenv lib dir and the rustlib dir. `rust-smoke` builds `smoke/shared` (aws-lc-rs and its C code inside one `libshared-*.so`) and a binary that links it, and checks `NEEDED` contains both `libshared` and `libstd`. The `-<hash>` in the names ties every consumer to this exact rustc build: Rust has no stable ABI, so mixing compiler versions or flags between a `.so` and its users is unsupported. For a static-pie binary use `-C target-feature=+crt-static`.
 
+- NOS builds on musl: `nos-build nos [--src ../nos] [--pkg "a b"]` vendors the NOS workspace on the host (`cargo vendor`, the only network step) and runs `cargo build --release --offline --locked --workspace` (minus `nos-e2e`, `nos-provision`, which are test and provisioning tools) in `nos-os-buildenv` with `--network none`, sources mounted read-only. All 13 binaries (`nos`, `nos-watchdogd`, `nos-bgpd`, ...) link only `libstd-<hash>.so` and `libc.so` dynamically (aws-lc-sys compiles with the image gcc). Output in `out/nos/target/release`.
+
 ## Next
-- Reproducibility check of `rust.tar` (rebuild + bookworm/trixie), then NOS itself on musl.
+- Run the NOS daemons under this init in QEMU (needs `libstd`, a `nos` user, `/run/nos`, `/var/lib/nos`), then dynamic NOS shared crates.
