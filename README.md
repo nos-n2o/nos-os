@@ -79,7 +79,7 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 
 | Artifact | SHA-256 (start) | Checked |
 |---|---|---|
-| Toolchain tar | `f9c72945` | rebuilt after musl `-fPIE` (was `15cb74b0`); bookworm vs trixie: run `nos-build repro` |
+| Toolchain tar | `f9c72945` | bookworm vs trixie builders (`nos-build repro`); was `15cb74b0` before musl `-fPIE` |
 | Buildenv (pass B) tar | `9e528f13` | one full `nos-build all` (pass A `6589add3`); was `828053e5` before shared libs |
 | `initramfs.cpio` | `9d1c1efc` | rebuilt twice (dynamic sshd/bash); was `c66f050c` static |
 | Rust `rust.tar` (1.99.0, musl host) | `9d6e88a9` | on the new toolchain (`6393671d` before; that one was rebuilt twice identically) |
