@@ -3,5 +3,6 @@
 FROM scratch
 ARG ROOT=nos-buildenv
 COPY . /
-ENV PATH=/opt/${ROOT}/bin:/opt/rust/bin:/opt/nos-toolchain/bin:/bin:/usr/bin LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1700000000
+ENV PATH=/opt/${ROOT}/bin:/opt/rust/bin:/opt/nos-toolchain/bin:/bin:/usr/bin RUSTFLAGS="-C target-feature=-crt-static -C prefer-dynamic" LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1700000000
 WORKDIR /root
+# Rust: dynamic by default (-crt-static: musl libc.so; prefer-dynamic: libstd and dylib crates as .so, found through /etc/ld-musl-x86_64.path).

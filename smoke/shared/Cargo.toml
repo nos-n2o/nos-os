@@ -1,0 +1,13 @@
+[package]
+name = "shared"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# One Rust shared library (libshared-*.so) holding aws-lc-rs and its C code; binaries link it dynamically.
+# Rust has no stable ABI: every consumer must be built by the same rustc with the same flags.
+[lib]
+crate-type = ["dylib"]
+
+[dependencies]
+aws-lc-rs = "1"

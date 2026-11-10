@@ -79,6 +79,8 @@ pub fn image(out: &str, bout: &str) -> Res<()> {
     let rust = format!("{out}/rust.tar.zst");
     if Path::new(&rust).exists() {
         untar(&rust, &dir, &[])?;
+        // musl searches only this list (plus /lib, /usr/local/lib, /usr/lib): the buildenv libs and the Rust shared libraries (libstd)
+        fs::write(format!("{dir}/etc/ld-musl-x86_64.path"), "/lib\n/opt/nos-buildenv/lib\n/opt/rust/lib/rustlib/x86_64-unknown-linux-musl/lib\n/opt/rust/lib\n")?;
         symlink("/opt/nos-toolchain/bin/x86_64-nos-linux-musl-gcc", format!("{dir}/usr/bin/cc"))?;
     }
     host(Command::new("docker").args(["build", "-q", "-f", "docker/buildenv.Dockerfile", "-t", "nos-os-buildenv", &dir]))

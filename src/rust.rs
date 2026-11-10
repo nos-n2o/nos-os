@@ -195,6 +195,7 @@ pub fn smoke(out: &str) -> Res<()> {
     for f in ["Cargo.toml", "Cargo.lock", "src/main.rs"] {
         fs::copy(format!("smoke/{f}"), tmp.join(f))?;
     }
+    if !Command::new("cp").args(["-a", "smoke/shared"]).arg(&tmp).status()?.success() { return Err("copy smoke/shared failed".into()); }
     let o = Command::new("cargo").args(["vendor", "--locked", "vendor"]).current_dir(&tmp).stderr(ui::err()).output()?;
     if !o.status.success() { return Err("cargo vendor failed".into()); }
     let st = Command::new("cp").arg("-a").arg(&tmp).arg(&d).status()?; // keeps the vendor tree as is
@@ -208,7 +209,11 @@ pub fn smoke(out: &str) -> Res<()> {
     s.cwd = "/smoke".into();
     ui::begin("rust-smoke: cargo build --release (offline)");
     s.run(&["cargo", "build", "--release", "--offline", "--locked"])?;
+    s.env("LD_LIBRARY_PATH", "/smoke/target/release/deps"); // the dylib crate; libstd is found through /etc/ld-musl-x86_64.path
     let r = s.out(&["/smoke/target/release/smoke"])?;
+    let needed = s.out(&["readelf", "-d", "/smoke/target/release/smoke"])?;
+    let n = needed.lines().filter(|l| l.contains("NEEDED") && (l.contains("libshared") || l.contains("libstd"))).count();
+    if n != 2 { return Err(format!("smoke is not dynamic against libshared and libstd (found {n} of 2)").into()); }
     ui::end();
     println!("rust-smoke: OK ({r})");
     Ok(())

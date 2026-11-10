@@ -26,5 +26,7 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
 
 - Phase 3 done: `nos-build rust-smoke` vendors `smoke/` (an aws-lc-rs crate, lock committed) on the host with `cargo vendor` (the only network step) and builds + runs it in `nos-os-buildenv` with `--network none`. aws-lc-sys builds with the image's gcc, no cmake needed; the SHA-256 of "abc" comes out right.
 
+- Dynamic Rust (the image default: `RUSTFLAGS=-C target-feature=-crt-static -C prefer-dynamic`): binaries link `libstd-<hash>.so` and `libc.so` (musl) dynamically; `crate-type = ["dylib"]` crates become `.so` files. `/etc/ld-musl-x86_64.path` lists the buildenv lib dir and the rustlib dir. `rust-smoke` builds `smoke/shared` (aws-lc-rs and its C code inside one `libshared-*.so`) and a binary that links it, and checks `NEEDED` contains both `libshared` and `libstd`. The `-<hash>` in the names ties every consumer to this exact rustc build: Rust has no stable ABI, so mixing compiler versions or flags between a `.so` and its users is unsupported. For a static-pie binary use `-C target-feature=+crt-static`.
+
 ## Next
 - Reproducibility check of `rust.tar` (rebuild + bookworm/trixie), then NOS itself on musl.
