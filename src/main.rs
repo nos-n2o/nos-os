@@ -67,7 +67,7 @@ fn dispatch(a: &[String]) -> Res<()> {
         }
         "buildenv-b" => image::buildenv_b(out, &bout),
         "image" => image::image(out, &bout),
-        "kernel" => boot::kernel(&boot_dir),
+        "kernel" => boot::kernel(&boot_dir, creds),
         "grub" => boot::grub(&boot_dir),
         "initramfs" => boot::initramfs(&boot_dir, creds, nos_dir.as_deref()),
         "boot" => image::boot(out, creds, nos_dir.as_deref()),

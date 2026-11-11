@@ -30,3 +30,7 @@ Linux 6.12.116 (pinned in `sbom/toolchain.cdx.json`, the single place for the ke
 
 ## Not done yet
 - Real NIC drivers (add per hardware), persistent rootfs filesystems.
+
+## RANDSTRUCT seed
+- The kernel draws its struct-layout seed from `/dev/urandom`, so the first kernel build generates one under `<creds>/local/randstruct.seed` (gitignored, mode 0600) and later builds reuse it: same creds dir gives a reproducible `bzImage`, and a fresh creds dir (or deleting the file) gives a new layout.
+- Keep the seed out of git and out of the image: whoever has it can compute the layout. A reproducibility check therefore needs both builds to share the creds dir. Release images should use their own secret seed.

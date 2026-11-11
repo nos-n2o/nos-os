@@ -16,7 +16,22 @@ fn sha_line(p: &Path) -> Res<String> {
     Ok(format!("{}  {}", sbom::sha256_file(p)?, p.file_name().unwrap().to_string_lossy()))
 }
 
-pub fn kernel(out: &str) -> Res<()> {
+fn randstruct_seed(creds: &str) -> Res<String> {
+    use std::io::Read;
+    let path = format!("{creds}/local/randstruct.seed");
+    if let Ok(v) = fs::read_to_string(&path) {
+        return Ok(v);
+    }
+    let mut b = [0u8; 32];
+    fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
+    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect::<String>() + "\n";
+    fs::create_dir_all(format!("{creds}/local"))?;
+    fs::write(&path, &hex)?;
+    fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    Ok(hex)
+}
+
+pub fn kernel(out: &str, creds: &str) -> Res<()> {
     crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
         let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
     fs::create_dir_all(out)?;
@@ -32,6 +47,11 @@ pub fn kernel(out: &str) -> Res<()> {
     s.run(&["rm", "-rf", "/build/linux"])?;
     s.run(&["mkdir", "-p", "/build/linux"])?;
     s.run(&["tar", "-xf", &format!("/cache/{tarball}"), "-C", "/build/linux", "--strip-components=1"])?;
+    // RANDSTRUCT's seed comes from /dev/urandom, so every build would differ. The first build generates a secret seed under <creds>/local/
+    // (gitignored, like the other credentials) and later builds reuse it: reproducible with the same creds dir, a different layout per creds dir.
+    // Delete the file to re-roll. Anyone holding the seed can compute the layout, so keep it out of git and out of the image.
+    let seed = randstruct_seed(creds)?;
+    s.write_file("/build/linux/scripts/gen-randstruct-seed.sh", &format!("#!/bin/sh\nSEED={}\necho \"$SEED\" > \"$1\"\nHASH=$(echo -n \"$SEED\" | sha256sum | cut -d\" \" -f1)\necho \"#define RANDSTRUCT_HASHED_SEED \\\"$HASH\\\"\" > \"$2\"\n", seed.trim()), "755")?;
     s.cwd = "/build/linux".into();
     s.run(&["make", "-s", "tinyconfig"])?;
 
