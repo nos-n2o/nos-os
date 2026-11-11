@@ -34,11 +34,18 @@ struct svc {
 static struct svc svcs[] = {
 	{ .oneshot = 1, .argv = { "/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-f", "/etc/ssh/ssh_host_ed25519_key", "-N", "" } },
 	{ .argv = { "/usr/sbin/sshd", "-D", "-e" } },
+#ifdef NOS /* built with -DNOS when the image carries the NOS daemons (nos-build initramfs --nos) */
+	{ .argv = { "/usr/local/bin/nos-watchdogd" } }, /* supervises configd, ribd, bgpd, ...; its sockets live in /run/nos */
+#endif
 	{ .tty = "/dev/ttyS0", .argv = { LOGIN_PROG, "-l" } },
 };
 #define NSVC (sizeof svcs / sizeof *svcs)
 
-static char *envp[] = { "HOME=/root", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "TERM=vt100", NULL };
+static char *envp[] = { "HOME=/root", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "TERM=vt100",
+#ifdef NOS
+	"RUST_LOG=info", /* the daemons trace everything otherwise, on a 115200 baud console */
+#endif
+	NULL };
 static sigset_t sigs, oldsigs;
 
 static void say(const char *fmt, ...)
@@ -173,6 +180,9 @@ int main(void)
 	mnt("devpts", "/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "mode=0620,ptmxmode=0666");
 	mnt("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755");
 	mnt("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+#ifdef NOS
+	mkdir("/run/nos", 0755);
+#endif
 	mkdir("/etc/ssh", 0755);
 	reboot(LINUX_REBOOT_CMD_CAD_OFF); /* ctrl-alt-del becomes SIGINT */
 

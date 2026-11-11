@@ -22,7 +22,7 @@ const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the r
   buildenv    [--out D] [--only \"a b\"]         pass A, in the Debian builder (builds the builder first)
   buildenv-b  [--out D] [--bout D]             pass B, in a FROM scratch image
   image       [--out D] [--bout D]             the shipped nos-os-buildenv image
-  kernel | grub | initramfs [--out D] [--creds C]   offline in nos-os-buildenv, into <out>/boot
+  kernel | grub | initramfs [--out D] [--creds C] [--nos]   offline in nos-os-buildenv, into <out>/boot
   boot        [--out D] [--creds C]            kernel + grub + initramfs + SHA256SUMS
   boot-test   [--out D]                        QEMU/OVMF boot and login test (needs host qemu, OVMF, mtools, ...)
   rust        [--out D] [--upto V]              Rust compiler chain (in progress: mrustc -> rustc 1.90.0); docs/rust.md
@@ -40,6 +40,8 @@ fn opt<'a>(a: &'a [String], k: &str) -> Option<&'a str> {
 
 fn dispatch(a: &[String]) -> Res<()> {
     let out = opt(a, "--out").unwrap_or("out");
+    // --nos: put the NOS daemons (nos-build nos --dynamic) into the initramfs
+    let nos_dir = a.iter().any(|x| x == "--nos").then(|| format!("{out}/nos/target-dyn/release"));
     let bout = opt(a, "--bout").map(String::from).unwrap_or(format!("{out}/passB"));
     let creds = opt(a, "--creds").unwrap_or("image");
     let (base, suite) = (opt(a, "--base"), opt(a, "--suite"));
@@ -67,9 +69,9 @@ fn dispatch(a: &[String]) -> Res<()> {
         "image" => image::image(out, &bout),
         "kernel" => boot::kernel(&boot_dir),
         "grub" => boot::grub(&boot_dir),
-        "initramfs" => boot::initramfs(&boot_dir, creds),
-        "boot" => image::boot(out, creds),
-        "boot-test" => bootest::run_test(&boot_dir),
+        "initramfs" => boot::initramfs(&boot_dir, creds, nos_dir.as_deref()),
+        "boot" => image::boot(out, creds, nos_dir.as_deref()),
+        "boot-test" => bootest::run_test(&boot_dir, nos_dir.as_deref()),
         "kernel-smoke" => boot::smoke(),
         "rust-smoke" => rust::smoke(out),
         "nos" => nos::build(out, opt(a, "--src").unwrap_or("../nos"), &opt(a, "--pkg").map(|v| v.split_whitespace().map(String::from).collect::<Vec<_>>()).unwrap_or_default(), a.iter().any(|x| x == "--dynamic")),

@@ -36,5 +36,7 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
   - aws-lc-sys: a Rust dylib cannot export C symbols (rustc's version script wins over `--export-dynamic-symbol`), so its build script is patched to link the static archive into a real `libaws_lc_*_crypto.so` that the sys crate links dynamically (`NOS_AWS_LC_SHARED=1`). Cargo treats vendored crates as immutable, so the aws-lc-sys cache is dropped before each patched build.
   - Cost: hundreds of `.so` files (about 390 in `deps/`, many are build-time proc-macros) and every consumer must come from the same rustc build and the same dependency graph; the runtime image would need the subset the daemons link.
 
+- NOS in the image: `nos-build initramfs|boot|boot-test --nos` takes `out/nos/target-dyn/release`, copies the 13 binaries to `/usr/local/bin` and exactly the closure of their `NEEDED` shared objects to `/lib` (stripped, `.rustc` metadata removed: 309 MB of dylibs become 75 MB uncompressed, 17 MB zstd), and builds `init` with `-DNOS`, which adds `nos-watchdogd` to the service table, creates `/run/nos` and sets `RUST_LOG=info`. `boot-test --nos` waits for `nos-configd` to listen and the other daemons to connect to its diff stream. The image without `--nos` is unchanged (same hashes). The daemons still run as root; the `nos` user, capabilities and persistent `/var/lib/nos` are not done.
+
 ## Next
-- Run the NOS daemons under this init in QEMU (needs `libstd`, a `nos` user, `/run/nos`, `/var/lib/nos`), then dynamic NOS shared crates.
+- `nos` user and file capabilities instead of root, `nos` as login program, persistent `/var/lib/nos`.

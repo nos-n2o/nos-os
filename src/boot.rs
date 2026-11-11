@@ -155,19 +155,31 @@ fn openssh(s: &mut Session, dest: &str) -> Res<()> {
 
 /// Deterministic initramfs (the kernel's gen_init_cpio, fixed mtime). Credentials are build inputs, never in git:
 /// <creds>/authorized_keys (public keys) and optional <creds>/root.hash (sha512-crypt). Default is image/ (empty keys, root locked).
-pub fn initramfs(out: &str, creds: &str) -> Res<()> {
+/// `nos`: a `nos-build nos --dynamic` release dir; its daemons and exactly the shared objects they need go into the image, and init gets -DNOS.
+pub fn initramfs(out: &str, creds: &str, nos: Option<&str>) -> Res<()> {
     crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
     crate::fetch::fetch("sbom/rootfs.cdx.json", "cache")?;
         let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
     fs::create_dir_all(out)?;
-    let mut s = session()?;
+    let nos_host = nos.map(|d| fs::canonicalize(d).map(|p| p.to_string_lossy().into_owned())).transpose().map_err(|e| format!("NOS build dir (run nos-build nos --dynamic): {e}"))?;
+    let mut mounts = vec![(".", "/src", true), ("cache", "/cache", true)];
+    if let Some(n) = &nos_host {
+        mounts.push((n.as_str(), "/nos-bin", true));
+    }
+    let mut s = Session::start(IMAGE, &mounts)?;
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
     let w = "/build/rootfs";
     crate::ui::begin("initramfs: init, gen_init_cpio");
     s.run(&["rm", "-rf", w])?;
     s.run(&["mkdir", "-p", w])?;
 
-    s.run(&["gcc", "-O2", "-static", "-Wall", "-Wextra", "-std=gnu11", "-ffile-prefix-map=/src=.", "-o", &format!("{w}/init"), "/src/init/init.c"])?;
+    let init_out = format!("{w}/init");
+    let mut cc = vec!["gcc", "-O2", "-static", "-Wall", "-Wextra", "-std=gnu11", "-ffile-prefix-map=/src=."];
+    if nos.is_some() {
+        cc.push("-DNOS");
+    }
+    cc.extend(["-o", init_out.as_str(), "/src/init/init.c"]);
+    s.run(&cc)?;
     s.run(&["strip", "--strip-unneeded", &format!("{w}/init")])?;
     // one file from the pinned kernel source
     s.run(&["tar", "-xf", &format!("/cache/{tarball}"), "-C", w, "--wildcards", "*/usr/gen_init_cpio.c", "--strip-components=2"])?;
@@ -206,6 +218,12 @@ pub fn initramfs(out: &str, creds: &str) -> Res<()> {
     l.push(format!("file /usr/libexec/sshd-session {w}/ssh/usr/libexec/sshd-session 0755 0 0"));
     l.push(format!("file /usr/libexec/sshd-auth {w}/ssh/usr/libexec/sshd-auth 0755 0 0"));
     l.push(format!("file /usr/bin/ssh-keygen {w}/ssh/usr/bin/ssh-keygen 0755 0 0"));
+    if nos.is_some() {
+        for d in ["usr/local", "usr/local/bin", "var/lib", "var/lib/nos"] {
+            l.push(format!("dir /{d} 0755 0 0"));
+        }
+        l.extend(nos_payload(&mut s, w)?);
+    }
     l.push("file /etc/ssh/sshd_config /src/image/etc/ssh/sshd_config 0600 0 0".into());
     l.push(format!("file /etc/shadow {w}/shadow 0600 0 0"));
     l.push(format!("file /root/.ssh/authorized_keys {w}/authorized_keys 0600 0 0"));
@@ -251,4 +269,40 @@ pub fn smoke() -> Res<()> {
     crate::ui::end();
     println!("kernel-smoke: OK");
     Ok(())
+}
+
+/// The NOS daemons from /nos-bin and the closure of their shared objects (musl's loader already ships), stripped, as cpio list lines.
+/// Libraries come from /nos-bin/deps (Rust crates, libaws_lc_*_crypto.so) or the image's rustlib dir (libstd-*.so); /lib is musl's default path.
+fn nos_payload(s: &mut Session, w: &str) -> Res<Vec<String>> {
+    let rustlib = "/opt/rust/lib/rustlib/x86_64-unknown-linux-musl/lib";
+    let list = s.out(&["find", "/nos-bin", "-maxdepth", "1", "-type", "f", "-perm", "-u+x", "-name", "nos*", "-not", "-name", "*.d"])?;
+    let mut bins: Vec<String> = list.lines().map(String::from).collect();
+    bins.sort();
+    s.run(&["mkdir", "-p", &format!("{w}/nos/bin"), &format!("{w}/nos/lib")])?;
+    let mut l = vec![];
+    let (mut seen, mut todo) = (std::collections::BTreeSet::new(), bins.clone());
+    for b in &bins {
+        let name = b.rsplit('/').next().unwrap();
+        let to = format!("{w}/nos/bin/{name}");
+        s.run(&["cp", b, &to])?;
+        s.run(&["strip", "--strip-unneeded", &to])?;
+        l.push(format!("file /usr/local/bin/{name} {to} 0755 0 0"));
+    }
+    while let Some(f) = todo.pop() {
+        for line in s.out(&["readelf", "-d", &f])?.lines().filter(|x| x.contains("(NEEDED)")) {
+            let n = line.split('[').nth(1).and_then(|x| x.split(']').next()).unwrap_or("").to_string();
+            if n == "libc.so" || n.is_empty() || !seen.insert(n.clone()) {
+                continue;
+            }
+            let src = [format!("/nos-bin/deps/{n}"), format!("{rustlib}/{n}")].into_iter().find(|p| s.capture(&["test", "-f", p]).map(|r| r.1).unwrap_or(false))
+                .ok_or(format!("shared object {n} (needed by {f}) not found"))?;
+            let to = format!("{w}/nos/lib/{n}");
+            s.run(&["cp", &src, &to])?;
+            s.run(&["strip", "--strip-unneeded", "-R", ".rustc", &to])?; // .rustc: the crate metadata, only rustc reads it
+            l.push(format!("file /lib/{n} {to} 0755 0 0"));
+            todo.push(to);
+        }
+    }
+    l.sort();
+    Ok(l)
 }

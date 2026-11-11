@@ -118,7 +118,7 @@ impl T {
             let _ = fs::remove_file(d.join(f));
         }
         let esp = p("esp.img");
-        fs::File::create(&esp)?.set_len(60 << 20)?;
+        fs::File::create(&esp)?.set_len(100 << 20)?;
         run(Command::new("mkfs.fat").args(["-F", "32", "-n", "NOSESP", &esp]))?;
         run(Command::new("mmd").args(["-i", &esp, "::/EFI", "::/EFI/BOOT"]))?;
         run(Command::new("mcopy").args(["-i", &esp]).arg(self.boot.join("grubx64.efi")).arg("::/EFI/BOOT/BOOTX64.EFI"))?;
@@ -128,7 +128,7 @@ impl T {
             run(Command::new("mcopy").args(["-i", &esp, &p("cmdline.cfg"), "::/"]))?;
         }
         let disk = p("disk.img");
-        fs::File::create(&disk)?.set_len(64 << 20)?;
+        fs::File::create(&disk)?.set_len(110 << 20)?;
         run(Command::new("sgdisk").args(["-o", "-n1:2048:+60M", "-t1:ef00", &disk]))?;
         fs::OpenOptions::new().write(true).open(&disk)?.write_all_at(&fs::read(&esp)?, 2048 * 512)?;
         fs::copy(VARS, p("vars.fd"))?;
@@ -166,7 +166,7 @@ impl T {
 }
 
 /// `boot_dir` holds bzImage and grubx64.efi.
-pub fn run_test(boot_dir: &str) -> Res<()> {
+pub fn run_test(boot_dir: &str, nos: Option<&str>) -> Res<()> {
     let dir = std::env::temp_dir().join(format!("nos-boot-test-{}", std::process::id()));
     fs::create_dir_all(dir.join("creds"))?;
     let mut t = T {
@@ -184,7 +184,7 @@ pub fn run_test(boot_dir: &str) -> Res<()> {
     fs::copy(c.join("id.pub"), c.join("authorized_keys"))?;
     let hash = Command::new("mkpasswd").args(["-m", "sha-512", "-S", "saltsalt12345678", "testpw"]).output()?;
     fs::write(c.join("root.hash"), hash.stdout)?;
-    boot::initramfs(&t.dir.join("rootfs").to_string_lossy(), &c.to_string_lossy())?;
+    boot::initramfs(&t.dir.join("rootfs").to_string_lossy(), &c.to_string_lossy(), nos)?;
 
     println!("== boot 1: default cmdline (no network config)");
     t.boot_vm("")?;
@@ -194,6 +194,13 @@ pub fn run_test(boot_dir: &str) -> Res<()> {
         return Err(t.fail("serial command did not run"));
     }
     pass("serial login runs commands");
+    if nos.is_some() {
+        // the daemons log to the console: wait for nos-configd to listen and the other daemons to connect to its diff stream
+        if !t.waitfor(|l| l.contains("config IPC server listening") && l.contains("nos_interface::reconcile") && l.contains("connected to nos-configd diff stream"), 60) {
+            return Err(t.fail("NOS daemons did not come up (configd not listening / daemons not connected on the console)"));
+        }
+        pass("nos-watchdogd runs under init and supervises the NOS daemons (configd up, interfaced/lacpd/lldpd connected)");
+    }
     if t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("true"), &[]).0 {
         return Err(t.fail("ssh reachable although no IP was configured"));
     }
