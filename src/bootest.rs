@@ -200,6 +200,14 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>) -> Res<()> {
             return Err(t.fail("NOS daemons did not come up (configd not listening / daemons not connected on the console)"));
         }
         pass("nos-watchdogd runs under init and supervises the NOS daemons (configd up, interfaced/lacpd/lldpd connected)");
+        // unprivileged: every nos-* process runs as uid 100; file capabilities give interfaced NET_ADMIN|NET_RAW (0x3000), lacpd NET_RAW (0x2000)
+        // bash builtins only: the image has no grep or ps
+        t.serial_send("for d in /proc/[0-9]*; do read -r n < $d/comm; case $n in nos-*) s=; while read -r k v; do case $k in Uid:|CapEff:) set -- $v; s=\"$s $k $*\";; esac; done < $d/status; echo PROC-$n-$s;; esac; done\n")?;
+        let ok = |l: &str, name: &str, caps: &str| l.lines().any(|x| x.contains(&format!("PROC-{name}-")) && x.contains("Uid: 100 100 100 100") && x.contains(&format!("CapEff: {caps}")));
+        if !t.waitfor(|l| ok(l, "nos-interfaced", "0000000000003000") && ok(l, "nos-lacpd", "0000000000002000") && ok(l, "nos-watchdogd", "0000000000000000"), 20) {
+            return Err(t.fail("NOS daemons are not running as uid 100 with the expected file capabilities"));
+        }
+        pass("NOS daemons run as the unprivileged nos user; interfaced has NET_ADMIN+NET_RAW, lacpd NET_RAW only, watchdog none");
     }
     if t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("true"), &[]).0 {
         return Err(t.fail("ssh reachable although no IP was configured"));

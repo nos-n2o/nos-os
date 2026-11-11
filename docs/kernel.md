@@ -19,6 +19,7 @@ Linux 6.12.116 (pinned in `sbom/toolchain.cdx.json`, the single place for the ke
 
   Nexthop objects need no symbol (`CONFIG_NEXTHOP` does not exist; they come with `INET`). `NET_CLS_FW` does not pull in `NETFILTER`, which stays off. `BRIDGE_IGMP_SNOOPING` and `INET_DIAG` come on by default.
 - `kernel/fragments/hardening.config`: stack protector strong, FORTIFY, hardened usercopy, KASLR, init-on-alloc, zero-call-used-regs, slab freelist hardening, RWX, VMAP stack, PTI, retpoline, seccomp. **No GCC-plugin hardening** (RANDSTRUCT, STACKLEAK): the toolchain's gcc is static and cannot load plugins. Revisit in the hardening step.
+- `CONFIG_TMPFS_XATTR=y` (base): the rootfs is tmpfs and a cpio cannot carry xattrs, so `init` sets `security.capability` on the NOS daemons at boot (init.c, `--nos` images); without it tmpfs refuses security xattrs. Cost: user/trusted/security xattrs on tmpfs.
 - `kernel/forbidden.txt`: symbols that must stay off (`MODULES`, `BPF_SYSCALL`, `KEXEC`, `DEVMEM`, `IO_URING`, `GCC_PLUGINS`, ...).
 
 ## Audit (fails the build)
@@ -28,4 +29,4 @@ Linux 6.12.116 (pinned in `sbom/toolchain.cdx.json`, the single place for the ke
 - Fixed build path, `KBUILD_BUILD_{TIMESTAMP,USER,HOST,VERSION}`, `LOCALVERSION=-nos`, prefix-map flags. `bzImage` is identical across rebuilds and across an image built via a Debian trixie instead of bookworm chain.
 
 ## Not done yet
-- Real NIC drivers (add per hardware), file capabilities / persistent rootfs filesystems.
+- Real NIC drivers (add per hardware), persistent rootfs filesystems.

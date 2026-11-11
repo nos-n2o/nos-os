@@ -219,16 +219,24 @@ pub fn initramfs(out: &str, creds: &str, nos: Option<&str>) -> Res<()> {
     l.push(format!("file /usr/libexec/sshd-auth {w}/ssh/usr/libexec/sshd-auth 0755 0 0"));
     l.push(format!("file /usr/bin/ssh-keygen {w}/ssh/usr/bin/ssh-keygen 0755 0 0"));
     if nos.is_some() {
-        for d in ["usr/local", "usr/local/bin", "var/lib", "var/lib/nos"] {
+        for d in ["usr/local", "usr/local/bin", "var/lib"] {
             l.push(format!("dir /{d} 0755 0 0"));
         }
+        l.push("dir /var/lib/nos 0750 100 100".into()); // config.yaml and state; owned by the nos user
         l.extend(nos_payload(&mut s, w)?);
     }
     l.push("file /etc/ssh/sshd_config /src/image/etc/ssh/sshd_config 0600 0 0".into());
     l.push(format!("file /etc/shadow {w}/shadow 0600 0 0"));
     l.push(format!("file /root/.ssh/authorized_keys {w}/authorized_keys 0600 0 0"));
     for f in ["passwd", "group", "shells"] {
-        l.push(format!("file /etc/{f} /src/image/etc/{f} 0644 0 0"));
+        if nos.is_some() && f != "shells" {
+            // the unprivileged `nos` user (uid/gid 100, no login shell, home /var/lib/nos) next to the image's own entries
+            let extra = if f == "passwd" { "nos:x:100:100:NOS:/var/lib/nos:/bin/false\n" } else { "nos:x:100:\n" };
+            s.write_file(&format!("{w}/{f}"), &(fs::read_to_string(format!("image/etc/{f}"))? + extra), "644")?;
+            l.push(format!("file /etc/{f} {w}/{f} 0644 0 0"));
+        } else {
+            l.push(format!("file /etc/{f} /src/image/etc/{f} 0644 0 0"));
+        }
     }
     s.write_file(&format!("{w}/list"), &(l.join("\n") + "\n"), "644")?;
 
