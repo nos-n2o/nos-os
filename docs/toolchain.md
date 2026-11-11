@@ -15,6 +15,10 @@ A hermetic, reproducible `x86_64-nos-linux-musl` GCC, built inside Docker from t
 - Not enabled: `_FORTIFY_SOURCE` (musl has no `*_chk` functions), CET (`-fcf-protection`). `nos-build verify` compiles a plain program and checks PIE, `__stack_chk_fail`, BIND_NOW, GNU_RELRO and the auto-init default.
 - Everything built with it changes: rebuild buildenv, kernel, rust and the image to refresh hashes.
 
+## Plugins
+- The shipped gcc is built `--enable-plugin` and dynamically linked (cc1 needs only musl's `libc.so`; libstdc++/libgcc are static inside it), so it can `dlopen` plugins. Binutils stay static.
+- Anything that runs it needs `/lib/ld-musl-x86_64.so.1` -> the sysroot's `libc.so` (the builder, rustboot and image set it up). Plugin headers ship with `gmp.h`, `mpfr.h` and `mpc.h` copied in (the in-tree libs never install them). `nos-build verify` builds and loads a plugin. libcc1 (gdb) is off.
+
 ## Commands
 - `nos-build toolchain` — fetch, build, pack.
 - `nos-build verify` — compile static C and C++ programs with the result; check no dynamic deps, no builder paths.

@@ -21,7 +21,7 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 
 ## Status and next steps (keep in sync with README.md)
 - Done and booted under QEMU/OVMF: toolchain, buildenv (pass A/B), kernel, GRUB, init, OpenSSH, serial login. All artifacts reproducible across Debian bookworm/trixie bootstraps.
-- Not done: NOS on the image (needs a musl build of NOS), persistence, installable disk image, Secure Boot, upstream signature checks (issue #1), GCC-plugin hardening.
+- Not done: persistence, installable disk image, Secure Boot, upstream signature checks (issue #1).
 - `README.md` is the human-readable overview and must be updated whenever a layer, command, hash or decision changes; `docs/*.md` has one page per layer.
 
 ## Agent tooling requirements

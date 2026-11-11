@@ -24,7 +24,7 @@ pub fn kernel(out: &str) -> Res<()> {
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
     // Reproducibility: fixed path, user, host, time (no wall clock or builder name in the image).
     for (k, v) in [("KBUILD_BUILD_TIMESTAMP", format!("@{epoch}")), ("KBUILD_BUILD_USER", "nos".into()), ("KBUILD_BUILD_HOST", "nos-os".into()), ("KBUILD_BUILD_VERSION", "1".into()),
-        ("ARCH", "x86_64".into()), ("CC", "gcc".into()), ("HOSTCC", "gcc".into()), ("HOSTLDFLAGS", format!("--static -L{BUILDENV}/lib")), ("HOSTCFLAGS", format!("-I{BUILDENV}/include")),
+        ("ARCH", "x86_64".into()), ("CC", "gcc".into()), ("HOSTCC", "gcc".into()), ("HOSTCXXFLAGS", "-O2 -static-libstdc++ -static-libgcc".into()), ("HOSTLDFLAGS", format!("--static -L{BUILDENV}/lib")), ("HOSTCFLAGS", format!("-I{BUILDENV}/include")),
         ("KCFLAGS", "-ffile-prefix-map=/build/linux=.".into()), ("KAFLAGS", "-ffile-prefix-map=/build/linux=.".into())] {
         s.env(k, &v);
     }

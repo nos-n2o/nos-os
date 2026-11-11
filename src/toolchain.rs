@@ -129,9 +129,13 @@ pub fn build(out: &str) -> Res<()> {
     configure_gcc(&s, &[&b, &h, "--enable-languages=c,c++", "--enable-shared", "--enable-threads=posix", "--enable-default-pie", "--enable-default-ssp", "--enable-plugin", "--disable-libcc1", hardening])?;
     s.run(&["make", &jf])?;
     s.run(&["make", "install", &format!("DESTDIR={s2}")])?;
-    // plugin headers include <gmp.h>, which the in-tree gmp never installs
+    // plugin headers include <gmp.h>, <mpfr.h> and <mpc.h>, which the in-tree libraries never install
     let ver = s.out(&[&format!("{TARGET}-gcc"), "-dumpversion"])?;
-    s.run(&["cp", "/build/gcc2/gmp/gmp.h", &format!("{s2}{PREFIX}/lib/gcc/{TARGET}/{ver}/plugin/include/")])?;
+    for h in ["gmp.h", "mpfr.h", "mpc.h"] { // generated (gmp) or in the source tree (mpfr, mpc)
+        let found = s.out(&["find", "/build/gcc2/gmp", "/build/gcc-src/mpfr", "/build/gcc-src/mpc", "-name", h])?;
+        let src = found.lines().next().ok_or(format!("no {h} for the plugin headers"))?;
+        s.run(&["cp", src, &format!("{s2}{PREFIX}/lib/gcc/{TARGET}/{ver}/plugin/include/")])?;
+    }
     s.cwd = "/build".into();
     // musl + kernel headers from stage 4 (libgcc/libstdc++ from stage 6 win)
     s.run(&["cp", "-an", &format!("{sysroot}/."), &format!("{s2}{sysroot}/")])?;

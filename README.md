@@ -64,7 +64,7 @@ To be able to log in over ssh, add public keys to `image/authorized_keys` and op
 
 ## What is in the image
 
-- **Kernel**: tinyconfig plus tracked fragments in `kernel/fragments/`: x86_64, EFI stub, serial console, virtio, the networking NOS uses (VRF, bridge, bonding, VXLAN, tc, TCP-MD5/AO, ...) and non-plugin hardening (KASLR, stack protector, FORTIFY, hardened usercopy, init-on-alloc, PTI, retpoline, seccomp). **No modules**, no BPF syscall, kexec, /dev/mem, io_uring. The build fails if a requested option does not survive Kconfig or a forbidden one (`kernel/forbidden.txt`) is on. Why each option exists: [docs/kernel.md](docs/kernel.md).
+- **Kernel**: tinyconfig plus tracked fragments in `kernel/fragments/`: x86_64, EFI stub, serial console, virtio, the networking NOS uses (VRF, bridge, bonding, VXLAN, tc, TCP-MD5/AO, ...) and hardening incl. GCC plugins RANDSTRUCT_FULL and STACKLEAK (KASLR, stack protector, FORTIFY, hardened usercopy, init-on-alloc, PTI, retpoline, seccomp). **No modules**, no BPF syscall, kexec, /dev/mem, io_uring. The build fails if a requested option does not survive Kconfig or a forbidden one (`kernel/forbidden.txt`) is on. Why each option exists: [docs/kernel.md](docs/kernel.md).
 - **GRUB**: UEFI only, one `grubx64.efi` with an explicit minimal module list and its config embedded. No module directory on disk.
 - **Init** (`init/init.c`, ~190 lines of C): mounts, optional static IP from the kernel cmdline (`nos.ip=A.B.C.D/N`, absent means no network), a compile-time service table, reaping, power signals. No config file or dependency graph on purpose. [docs/init.md](docs/init.md)
 - **ssh**: OpenSSH `sshd` only, dynamically linked against musl (`/lib/ld-musl-x86_64.so.1`), `libcrypto.so.3` and `libz.so.1` (no client, scp or sftp; no PAM), key and password login for now, host key generated at each boot. [docs/rootfs.md](docs/rootfs.md)
@@ -72,7 +72,6 @@ To be able to log in over ssh, add public keys to `image/authorized_keys` and op
 
 ### Bring-up shortcuts (temporary, by design)
 - In the default image the serial console gives an **unauthenticated bash**, and ssh allows root with key or password. In a NOS image (`-DNOS`, `initramfs --nos`) the serial console runs `nos` itself as uid 100 (it authenticates through the watchdog, argon2id; first boot seeds `admin`/`admin`: change it). ssh is still the root bring-up one: next is `AuthenticationMethods none` + `ForceCommand nos`, then dropping bash.
-- GCC-plugin hardening (RANDSTRUCT, STACKLEAK) is off because the toolchain's gcc is static and cannot load plugins.
 
 ## Reproducibility
 
@@ -80,11 +79,11 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 
 | Artifact | SHA-256 (start) | Checked |
 |---|---|---|
-| Toolchain tar | `ad500533` | hardened gcc defaults; built once, `nos-build repro` not rerun (was `f9c72945`, `15cb74b0` before musl `-fPIE`). Every hash below predates it and changes on rebuild |
-| Buildenv (pass B) tar | `9e528f13` | one full `nos-build all` (pass A `6589add3`); was `828053e5` before shared libs |
-| `initramfs.cpio` | `1d4e091c` | rebuilt (init drops privileges, dynamic sshd/bash); was `9d1c1efc`, `c66f050c` static |
-| Rust `rust.tar` (1.99.0, musl host) | `9d6e88a9` | whole chain (mrustc to 1.99.0) on bookworm and on trixie bootstraps: identical |
-| `bzImage` / `grubx64.efi` | `7c5d88fd` / `fe320fb8` | kernel gained `TMPFS_XATTR` (was `81132fde`); GRUB unchanged. Not yet rebuilt twice |
+| Toolchain tar | `5f6c0a2b` | hardened defaults + plugin-capable dynamic gcc (was `ad500533`, `f9c72945`). `nos-build repro` not rerun |
+| Buildenv (pass B) tar | `864f9240` | one full `nos-build all` on the new toolchain (was `9e528f13`) |
+| `initramfs.cpio` | `68f289ac` | full `all` on the new toolchain (was `1d4e091c`) |
+| Rust `rust.tar` (1.99.0, musl host) | `9d6e88a9` (old toolchain; rebuild pending) | whole chain (mrustc to 1.99.0) on bookworm and on trixie bootstraps: identical |
+| `bzImage` / `grubx64.efi` | `34d89ebc` / `f0d9e6eb` | kernel with GCC plugins RANDSTRUCT_FULL + STACKLEAK. Not yet rebuilt twice |
 
 Hashes are of the uncompressed tar/cpio because zstd output differs between zstd versions.
 
@@ -117,7 +116,7 @@ docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 - Make `nos` the login program on ssh too (serial is done in NOS images); remove bash from the shipped image.
 - Verify upstream signatures for every SBOM component ([#1](https://github.com/nos-n2o/nos-os/issues/1)).
 - Persistence (config, logs, ssh host key), an installable disk image / ESP layout, Secure Boot signing.
-- Decide on GCC-plugin hardening vs the static toolchain; real NIC drivers per target hardware.
+- Real NIC drivers per target hardware.
 - Pin the trixie base image by digest if `nos-build repro` becomes CI.
 
 ## Documentation
