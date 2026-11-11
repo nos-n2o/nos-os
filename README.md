@@ -13,7 +13,7 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 
 | Piece | State |
 |---|---|
-| musl GCC toolchain (static, relocatable) | Done, reproducible across Debian bookworm and trixie builders |
+| musl GCC toolchain (static, relocatable, hardened defaults) | Done; default PIE, strong SSP, stack-clash protection, zeroed locals, `-z now` |
 | Kernel build environment (`FROM scratch` image) | Done, reproducible; builds the kernel's host tools offline |
 | Linux 6.12 kernel (`bzImage`, EFI stub) | Done: tinyconfig + NOS needs, hardened, no modules |
 | GRUB 2.12 (x86_64-efi) | Done: one self-contained `grubx64.efi` |
@@ -80,7 +80,7 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 
 | Artifact | SHA-256 (start) | Checked |
 |---|---|---|
-| Toolchain tar | `f9c72945` | bookworm vs trixie builders (`nos-build repro`); was `15cb74b0` before musl `-fPIE` |
+| Toolchain tar | `ad500533` | hardened gcc defaults; built once, `nos-build repro` not rerun (was `f9c72945`, `15cb74b0` before musl `-fPIE`). Every hash below predates it and changes on rebuild |
 | Buildenv (pass B) tar | `9e528f13` | one full `nos-build all` (pass A `6589add3`); was `828053e5` before shared libs |
 | `initramfs.cpio` | `1d4e091c` | rebuilt (init drops privileges, dynamic sshd/bash); was `9d1c1efc`, `c66f050c` static |
 | Rust `rust.tar` (1.99.0, musl host) | `9d6e88a9` | whole chain (mrustc to 1.99.0) on bookworm and on trixie bootstraps: identical |

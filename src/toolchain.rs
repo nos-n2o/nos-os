@@ -119,7 +119,10 @@ pub fn build(out: &str) -> Res<()> {
     s.run(&["make", &jf])?;
     s.run(&["make", "install", &format!("DESTDIR={s2}")])?;
     in_dir(&mut s, "gcc2")?;
-    configure_gcc(&s, &[&b, &h, "--enable-languages=c,c++", "--enable-shared", "--enable-threads=posix"])?;
+    // Hardened defaults of the shipped compiler (opt out per flag: -no-pie, -fno-stack-protector, -fno-stack-clash-protection, ...).
+    // ponytail: no _FORTIFY_SOURCE (musl has no *_chk functions) and no CET (-fcf-protection); add if/when musl or the targets use them.
+    let hardening = "--with-specs=%{!fno-stack-clash-protection:-fstack-clash-protection} %{!ftrivial-auto-var-init=*:-ftrivial-auto-var-init=zero} %{!c:%{!S:%{!E:%{!r:-Wl,-z,now}}}}";
+    configure_gcc(&s, &[&b, &h, "--enable-languages=c,c++", "--enable-shared", "--enable-threads=posix", "--enable-default-pie", "--enable-default-ssp", hardening])?;
     s.run(&["make", &jf])?;
     s.run(&["make", "install", &format!("DESTDIR={s2}")])?;
     s.cwd = "/build".into();
@@ -158,8 +161,16 @@ pub fn verify(out: &str) -> Res<()> {
     s.cwd = "/tmp".into();
     s.run(&[&format!("{TARGET}-gcc"), "-static", "-O2", "/t/h.c", "-o", "h"])?;
     s.run(&[&format!("{TARGET}-g++"), "-static", "-O2", "/t/h.cc", "-o", "hpp"])?;
+    // hardened defaults: a plain dynamic compile (never run: no loader here) must be PIE, SSP, full RELRO + BIND_NOW, auto-zeroed locals
+    fs::write(t.join("ssp.c"), "#include <string.h>\nint f(const char *s){char b[64];strcpy(b,s);return b[3];}\nint main(int c,char**v){return f(v[0]);}\n")?;
+    s.run(&[&format!("{TARGET}-gcc"), "-O2", "/t/ssp.c", "-o", "ssp"])?;
+    let (hdr, dynsec, syms) = (s.out(&["readelf", "-h", "ssp"])?, s.out(&["readelf", "-d", "-l", "ssp"])?, s.out(&["readelf", "-s", "ssp"])?);
     let check = |ok: bool, what: &str| if ok { Ok(()) } else { Err(format!("verify: {what}")) };
     check(s.out(&["./h"])? == "hello" && s.out(&["./hpp"])? == "hi", "hello programs print the wrong output")?;
+    check(hdr.contains("DYN"), "default output is not PIE")?;
+    check(syms.contains("__stack_chk_fail"), "no default stack protector")?;
+    check(dynsec.contains("BIND_NOW") && dynsec.contains("GNU_RELRO"), "no default full RELRO")?;
+    check(s.out(&[&format!("{TARGET}-gcc"), "-Q", "--help=common", "-O2"])?.lines().any(|l| l.contains("-ftrivial-auto-var-init=") && l.contains("zero")), "auto-var-init is not zero by default")?;
     check(!s.out(&["readelf", "-d", "h"])?.contains("NEEDED"), "h has dynamic dependencies")?;
     let strings = s.out(&["strings", "h"])?;
     check(!strings.contains("/build") && !strings.contains("/opt/nos-toolchain"), "builder paths in binary")?;
