@@ -30,5 +30,11 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
 
 - NOS builds on musl: `nos-build nos [--src ../nos] [--pkg "a b"]` vendors the NOS workspace on the host (`cargo vendor`, the only network step) and runs `cargo build --release --offline --locked --workspace` (minus `nos-e2e`, `nos-provision`, which are test and provisioning tools) in `nos-os-buildenv` with `--network none`, sources mounted read-only. All 13 binaries (`nos`, `nos-watchdogd`, `nos-bgpd`, ...) link only `libstd-<hash>.so` and `libc.so` dynamically (aws-lc-sys compiles with the image gcc). Output in `out/nos/target/release`.
 
+- NOS with shared crates: `nos-build nos --dynamic` makes every library crate (external and NOS's own) a `.so` that the daemons share instead of each binary carrying its own copy. Result in `out/nos/target-dyn/release` (`nos-bgpd` 1.9 MB instead of 12 MB; it links 33 shared libraries such as `libtokio`, `librustls`, `libnos_proto`; run with `LD_LIBRARY_PATH=.../deps`). How, all done on host-side copies of the sources (the NOS repo and the vendor tree are never modified):
+  - `crate-type = ["dylib"]` is added to the `[lib]` of every library crate (proc-macros excepted); vendored checksums are cleared for those.
+  - Crates that may be `no_std` get `extern crate std as __nos_std;` appended: a dylib needs std, and a crate used by several dylibs must itself be a dylib or rustc fails with "only shows up once".
+  - aws-lc-sys: a Rust dylib cannot export C symbols (rustc's version script wins over `--export-dynamic-symbol`), so its build script is patched to link the static archive into a real `libaws_lc_*_crypto.so` that the sys crate links dynamically (`NOS_AWS_LC_SHARED=1`). Cargo treats vendored crates as immutable, so the aws-lc-sys cache is dropped before each patched build.
+  - Cost: hundreds of `.so` files (about 390 in `deps/`, many are build-time proc-macros) and every consumer must come from the same rustc build and the same dependency graph; the runtime image would need the subset the daemons link.
+
 ## Next
 - Run the NOS daemons under this init in QEMU (needs `libstd`, a `nos` user, `/run/nos`, `/var/lib/nos`), then dynamic NOS shared crates.

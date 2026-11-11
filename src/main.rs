@@ -26,7 +26,7 @@ const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the r
   boot        [--out D] [--creds C]            kernel + grub + initramfs + SHA256SUMS
   boot-test   [--out D]                        QEMU/OVMF boot and login test (needs host qemu, OVMF, mtools, ...)
   rust        [--out D] [--upto V]              Rust compiler chain (in progress: mrustc -> rustc 1.90.0); docs/rust.md
-  nos         [--out D] [--src ../nos] [--pkg \"a b\"]  build the NOS workspace offline with the image's Rust (vendored on the host)
+  nos         [--out D] [--src ../nos] [--pkg \"a b\"] [--dynamic]  build the NOS workspace offline with the image's Rust (vendored on the host)
   rust-smoke  [--out D]                        offline aws-lc-rs crate build with the image's rustc (vendored on the host)
   kernel-smoke                                 kernel host tools build inside the shipped image
   repro                                        toolchain built under bookworm and trixie: hashes must match
@@ -72,7 +72,7 @@ fn dispatch(a: &[String]) -> Res<()> {
         "boot-test" => bootest::run_test(&boot_dir),
         "kernel-smoke" => boot::smoke(),
         "rust-smoke" => rust::smoke(out),
-        "nos" => nos::build(out, opt(a, "--src").unwrap_or("../nos"), &opt(a, "--pkg").map(|v| v.split_whitespace().map(String::from).collect::<Vec<_>>()).unwrap_or_default()),
+        "nos" => nos::build(out, opt(a, "--src").unwrap_or("../nos"), &opt(a, "--pkg").map(|v| v.split_whitespace().map(String::from).collect::<Vec<_>>()).unwrap_or_default(), a.iter().any(|x| x == "--dynamic")),
         "repro" => image::repro(base, suite),
         _ => Err(USAGE.into()),
     }
