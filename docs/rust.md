@@ -45,3 +45,6 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
 - Each version is built once and cached (`out/rust/work/chain/prefix-<v>`), so only a toolchain change reruns the final musl step (~40 min); the intermediate steps are a one-time cost.
 - The intermediate x.py steps use up to 16 jobs (the 8-job cap is for mrustc only), ninja for LLVM, and ccache (`/build/ccache` in the work dir, `CCACHE_BASEDIR`/`NOHASHDIR` so the per-version source dir still hits) to reuse LLVM objects between versions. Untested on a from-scratch chain: measure before trusting the gain.
 - Skipping versions is not safe: rustc N needs stage0 N-1 (or N) because `cfg(bootstrap)` code and feature gates only cover that window.
+
+## Reproducibility
+- `nos --dynamic` binaries are identical between two clean builds (`target-dyn` removed). Rebuilding on top of an incrementally patched `target-dyn` changes the `.llvm.<hash>` local-symbol suffixes, so remove `out/nos/target-dyn` before comparing.
