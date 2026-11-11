@@ -70,7 +70,7 @@ pub fn build(out: &str) -> Res<()> {
     }
     let build_sysroot = format!("--with-build-sysroot={sysroot}");
     let gcc_common: Vec<&str> = vec![&prefix, &target, &withsys, &build_sysroot, "--disable-nls", "--disable-multilib", "--disable-bootstrap",
-        "--disable-werror", "--disable-plugin", "--disable-lto", "--disable-libsanitizer", "--with-pkgversion=nos-os"];
+        "--disable-werror", "--disable-lto", "--disable-libsanitizer", "--with-pkgversion=nos-os"];
     let in_dir = |s: &mut Session, d: &str| -> Res<()> {
         s.cwd = "/build".into();
         s.run(&["mkdir", d])?;
@@ -86,7 +86,7 @@ pub fn build(out: &str) -> Res<()> {
 
     crate::ui::begin("[3/6] gcc stage 1");
     in_dir(&mut s, "gcc-stage1")?;
-    configure_gcc(&s, &["--enable-languages=c", "--without-headers", "--with-newlib", "--disable-shared", "--disable-threads",
+    configure_gcc(&s, &["--enable-languages=c", "--disable-plugin", "--without-headers", "--with-newlib", "--disable-shared", "--disable-threads",
         "--disable-libatomic", "--disable-libgomp", "--disable-libquadmath", "--disable-libssp"])?;
     s.run(&["make", &jf, "all-gcc", "all-target-libgcc"])?;
     s.run(&["make", "install-gcc", "install-target-libgcc"])?;
@@ -101,7 +101,7 @@ pub fn build(out: &str) -> Res<()> {
 
     crate::ui::begin("[5/6] gcc final");
     in_dir(&mut s, "gcc-final")?;
-    configure_gcc(&s, &["--enable-languages=c,c++", "--enable-shared", "--enable-threads=posix", "--disable-libsanitizer"])?;
+    configure_gcc(&s, &["--enable-languages=c,c++", "--enable-shared", "--enable-threads=posix", "--disable-libsanitizer", "--disable-plugin"])?;
     s.run(&["make", &jf])?;
     s.run(&["make", "install"])?;
 
@@ -118,13 +118,20 @@ pub fn build(out: &str) -> Res<()> {
     s.run(&a)?;
     s.run(&["make", &jf])?;
     s.run(&["make", "install", &format!("DESTDIR={s2}")])?;
+    // gcc itself is dynamic (musl loader) so it can dlopen plugins (kernel RANDSTRUCT/STACKLEAK); libstdc++/libgcc stay inside cc1.
+    // The builder needs the loader to run the new cc1 while building the target libraries.
+    s.run(&["ln", "-sf", &format!("{sysroot}/usr/lib/libc.so"), "/lib/ld-musl-x86_64.so.1"])?;
+    s.env("LDFLAGS", "-static-libstdc++ -static-libgcc");
     in_dir(&mut s, "gcc2")?;
     // Hardened defaults of the shipped compiler (opt out per flag: -no-pie, -fno-stack-protector, -fno-stack-clash-protection, ...).
     // ponytail: no _FORTIFY_SOURCE (musl has no *_chk functions) and no CET (-fcf-protection); add if/when musl or the targets use them.
     let hardening = "--with-specs=%{!fno-stack-clash-protection:-fstack-clash-protection} %{!ftrivial-auto-var-init=*:-ftrivial-auto-var-init=zero} %{!c:%{!S:%{!E:%{!r:-Wl,-z,now}}}}";
-    configure_gcc(&s, &[&b, &h, "--enable-languages=c,c++", "--enable-shared", "--enable-threads=posix", "--enable-default-pie", "--enable-default-ssp", hardening])?;
+    configure_gcc(&s, &[&b, &h, "--enable-languages=c,c++", "--enable-shared", "--enable-threads=posix", "--enable-default-pie", "--enable-default-ssp", "--enable-plugin", "--disable-libcc1", hardening])?;
     s.run(&["make", &jf])?;
     s.run(&["make", "install", &format!("DESTDIR={s2}")])?;
+    // plugin headers include <gmp.h>, which the in-tree gmp never installs
+    let ver = s.out(&[&format!("{TARGET}-gcc"), "-dumpversion"])?;
+    s.run(&["cp", "/build/gcc2/gmp/gmp.h", &format!("{s2}{PREFIX}/lib/gcc/{TARGET}/{ver}/plugin/include/")])?;
     s.cwd = "/build".into();
     // musl + kernel headers from stage 4 (libgcc/libstdc++ from stage 6 win)
     s.run(&["cp", "-an", &format!("{sysroot}/."), &format!("{s2}{sysroot}/")])?;
@@ -156,6 +163,7 @@ pub fn verify(out: &str) -> Res<()> {
     let mut s = Session::start(IMAGE, &[(&outp, "/out", true), (&tp, "/t", true)])?;
     crate::ui::begin("verify toolchain");
     s.run(&["tar", "-xf", "/out/toolchain.tar.zst", "-C", "/"])?;
+    s.run(&["ln", "-sf", &format!("{PREFIX}/{TARGET}/usr/lib/libc.so"), "/lib/ld-musl-x86_64.so.1"])?; // gcc is dynamic (plugins)
     let path = format!("{PREFIX}/bin:{}", s.out(&["printenv", "PATH"])?);
     s.env("PATH", &path);
     s.cwd = "/tmp".into();
@@ -174,9 +182,14 @@ pub fn verify(out: &str) -> Res<()> {
     check(!s.out(&["readelf", "-d", "h"])?.contains("NEEDED"), "h has dynamic dependencies")?;
     let strings = s.out(&["strings", "h"])?;
     check(!strings.contains("/build") && !strings.contains("/opt/nos-toolchain"), "builder paths in binary")?;
-    // the compiler itself must not need the builder's libs
-    let (ldd, _) = s.capture(&["ldd", &format!("{PREFIX}/bin/{TARGET}-gcc")])?;
-    check(ldd.lines().all(|l| l.contains("not a dynamic")), "compiler is dynamically linked")?;
+    // the compiler itself needs musl's libc and nothing else from the builder
+    let needed = s.out(&["readelf", "-d", &format!("{PREFIX}/libexec/gcc/{TARGET}/{}/cc1", s.out(&[&format!("{TARGET}-gcc"), "-dumpversion"])?)])?;
+    check(needed.lines().filter(|l| l.contains("NEEDED")).all(|l| l.contains("libc.so")), "cc1 needs more than musl libc")?;
+    // plugin support: a gcc plugin built with the shipped g++ is loaded by cc1 (what the kernel's RANDSTRUCT/STACKLEAK need)
+    fs::write(t.join("p.cc"), "#include \"gcc-plugin.h\"\n#include \"plugin-version.h\"\nint plugin_is_GPL_compatible;\nint plugin_init(struct plugin_name_args*a,struct plugin_gcc_version*v){(void)a;return !plugin_default_version_check(v,&gcc_version);}\n")?;
+    let inc = format!("{}/include", s.out(&[&format!("{TARGET}-gcc"), "-print-file-name=plugin"])?);
+    s.run(&[&format!("{TARGET}-g++"), "-shared", "-fPIC", "-fno-rtti", "-static-libstdc++", "-static-libgcc", "-I", &inc, "/t/p.cc", "-o", "p.so"])?;
+    s.run(&[&format!("{TARGET}-gcc"), "-fplugin=./p.so", "-c", "/t/h.c", "-o", "h.o"])?;
     let _ = fs::remove_dir_all(&t);
     crate::ui::end();
     println!("verify: OK");
