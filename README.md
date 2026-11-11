@@ -71,7 +71,7 @@ To be able to log in over ssh, add public keys to `image/authorized_keys` and op
 - **Serial console**: GRUB, kernel and a login program on `ttyS0` (115200 8N1).
 
 ### Bring-up shortcuts (temporary, by design)
-- The serial console gives an **unauthenticated bash**, and ssh allows root with key or password. Both go away when `nos` is the login program: it authenticates itself (argon2id), and sshd then runs `AuthenticationMethods none` + `ForceCommand nos`.
+- In the default image the serial console gives an **unauthenticated bash**, and ssh allows root with key or password. In a NOS image (`-DNOS`, `initramfs --nos`) the serial console runs `nos` itself as uid 100 (it authenticates through the watchdog, argon2id; first boot seeds `admin`/`admin`: change it). ssh is still the root bring-up one: next is `AuthenticationMethods none` + `ForceCommand nos`, then dropping bash.
 - GCC-plugin hardening (RANDSTRUCT, STACKLEAK) is off because the toolchain's gcc is static and cannot load plugins.
 
 ## Reproducibility
@@ -114,7 +114,7 @@ docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 ## Roadmap
 
 - Build NOS for musl (it is glibc/dynamic today) and run `nos-watchdogd` under this init: `/run/nos`, `/var/lib/nos`, a `nos` user, file capabilities.
-- Make `nos` the login program on serial and ssh; remove bash from the shipped image.
+- Make `nos` the login program on ssh too (serial is done in NOS images); remove bash from the shipped image.
 - Verify upstream signatures for every SBOM component ([#1](https://github.com/nos-n2o/nos-os/issues/1)).
 - Persistence (config, logs, ssh host key), an installable disk image / ESP layout, Secure Boot signing.
 - Decide on GCC-plugin hardening vs the static toolchain; real NIC drivers per target hardware.

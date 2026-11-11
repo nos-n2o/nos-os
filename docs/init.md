@@ -18,3 +18,7 @@ PID 1 in about 190 lines of C, built static with the toolchain (`nos-build initr
 
 ## NOS later
 - `nos-watchdogd` is not written to be PID 1 (no explicit reaping), so it will run as a child of this init: add it to the table, with `/run/nos`, `/var/lib/nos` and the `nos` user in the rootfs. NOS binaries are glibc today; a musl build is a separate step.
+
+## Login
+- With `-DNOS` init starts `/usr/local/bin/nos` on ttyS0 as uid 100 instead of bash. `nos-configd` seeds `admin`/`admin` when the config has no users; the login goes through `nos-watchdogd`, so it works once the daemons are up.
+- `boot-test --nos` checks the login prompt, `admin`/`admin` reaching the shell, and does its process checks and poweroff over ssh (no shell on the console). reedline needs a terminal that answers cursor-position queries, which the test harness does not.

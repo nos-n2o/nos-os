@@ -17,6 +17,7 @@ const VARS: &str = "/usr/share/edk2/ovmf/OVMF_VARS.fd";
 type E = Box<dyn std::error::Error>;
 
 struct T {
+    nos: bool, // serial login is `nos`, not bash
     dir: PathBuf,
     boot: PathBuf,
     initrd: PathBuf,
@@ -146,14 +147,21 @@ impl T {
         if !self.waitfor(|l| l.contains("nos-init: ready"), 60) {
             return Err(self.fail("init never became ready"));
         }
-        if !self.waitfor(has_prompt, 30) {
+        if !self.waitfor(|l| has_prompt(l) || (self.nos && l.contains("login:")), 30) {
             return Err(self.fail("no bash prompt on serial"));
         }
         Ok(())
     }
 
     fn poweroff(&mut self) -> Res<()> {
-        self.serial_send("kill -USR2 1\n")?;
+        if self.nos {
+            // no shell on the serial console: ask init over ssh when the network is up, else just kill qemu
+            if !self.ssh(&["-o", "BatchMode=yes", "-i", &self.key()], Some("kill -USR2 1"), &[]).0 {
+                self.qemu.as_mut().unwrap().kill()?;
+            }
+        } else {
+            self.serial_send("kill -USR2 1\n")?;
+        }
         for _ in 0..100 {
             if self.qemu.as_mut().unwrap().try_wait()?.is_some() {
                 self.qemu = None;
@@ -174,6 +182,7 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>) -> Res<()> {
         initrd: dir.join("rootfs/initramfs.cpio.zst"),
         port: std::env::var("SSHPORT").unwrap_or_else(|_| "2222".into()),
         qemu: None,
+        nos: nos.is_some(),
         dir,
     };
 
@@ -189,25 +198,27 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>) -> Res<()> {
     println!("== boot 1: default cmdline (no network config)");
     t.boot_vm("")?;
     pass("GRUB -> kernel -> init -> login program on ttyS0");
-    t.serial_send("echo SERIAL-$((6*7))\n")?;
-    if !t.waitfor(|l| l.lines().any(|x| x.starts_with("SERIAL-42")), 10) {
-        return Err(t.fail("serial command did not run"));
-    }
-    pass("serial login runs commands");
-    if nos.is_some() {
-        // the daemons log to the console: wait for nos-configd to listen and the other daemons to connect to its diff stream
-        if !t.waitfor(|l| l.contains("config IPC server listening") && l.contains("nos_interface::reconcile") && l.contains("connected to nos-configd diff stream"), 60) {
-            return Err(t.fail("NOS daemons did not come up (configd not listening / daemons not connected on the console)"));
+    if nos.is_none() {
+        t.serial_send("echo SERIAL-$((6*7))\n")?;
+        if !t.waitfor(|l| l.lines().any(|x| x.starts_with("SERIAL-42")), 10) {
+            return Err(t.fail("serial command did not run"));
         }
-        pass("nos-watchdogd runs under init and supervises the NOS daemons (configd up, interfaced/lacpd/lldpd connected)");
-        // unprivileged: every nos-* process runs as uid 100; file capabilities give interfaced NET_ADMIN|NET_RAW (0x3000), lacpd NET_RAW (0x2000)
-        // bash builtins only: the image has no grep or ps
-        t.serial_send("for d in /proc/[0-9]*; do read -r n < $d/comm; case $n in nos-*) s=; while read -r k v; do case $k in Uid:|CapEff:) set -- $v; s=\"$s $k $*\";; esac; done < $d/status; echo PROC-$n-$s;; esac; done\n")?;
-        let ok = |l: &str, name: &str, caps: &str| l.lines().any(|x| x.contains(&format!("PROC-{name}-")) && x.contains("Uid: 100 100 100 100") && x.contains(&format!("CapEff: {caps}")));
-        if !t.waitfor(|l| ok(l, "nos-interfaced", "0000000000003000") && ok(l, "nos-lacpd", "0000000000002000") && ok(l, "nos-watchdogd", "0000000000000000"), 20) {
-            return Err(t.fail("NOS daemons are not running as uid 100 with the expected file capabilities"));
+        pass("serial login runs commands");
+    } else if !t.waitfor(|l| l.contains("login:"), 10) {
+        return Err(t.fail("nos did not present a login prompt on the serial console"));
+    } else {
+        pass("serial console runs `nos` as the login program (no shell)");
+        // first boot: nos-configd seeds admin/admin; the login goes through the watchdog (needs the daemons up)
+        if !t.waitfor(|l| l.contains("config IPC server listening") && l.contains("connected to nos-configd diff stream"), 60) {
+            return Err(t.fail("NOS daemons did not come up"));
         }
-        pass("NOS daemons run as the unprivileged nos user; interfaced has NET_ADMIN+NET_RAW, lacpd NET_RAW only, watchdog none");
+        t.serial_send("admin\n")?;
+        sleep(Duration::from_millis(500));
+        t.serial_send("admin\n")?;
+        if !t.waitfor(|l| l.contains("login accepted") && l.contains("NOS interactive shell"), 20) {
+            return Err(t.fail("admin/admin did not reach the nos shell"));
+        }
+        pass("serial login as admin reaches the nos shell (a real terminal answers its cursor query)");
     }
     if t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("true"), &[]).0 {
         return Err(t.fail("ssh reachable although no IP was configured"));
@@ -231,6 +242,22 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>) -> Res<()> {
         return Err(t.fail("ssh key login failed"));
     }
     pass("ssh public key login");
+    if nos.is_some() {
+        // the daemons log to the console: wait for nos-configd to listen and the other daemons to connect to its diff stream
+        if !t.waitfor(|l| l.contains("config IPC server listening") && l.contains("nos_interface::reconcile") && l.contains("connected to nos-configd diff stream"), 60) {
+            return Err(t.fail("NOS daemons did not come up (configd not listening / daemons not connected on the console)"));
+        }
+        pass("nos-watchdogd runs under init and supervises the NOS daemons (configd up, interfaced/lacpd/lldpd connected)");
+        // unprivileged: every nos-* process runs as uid 100; file capabilities give interfaced NET_ADMIN|NET_RAW (0x3000), lacpd NET_RAW (0x2000)
+        // bash builtins only: the image has no grep or ps
+        let (_, procs) = { let mut o = (false, String::new()); for _ in 0..20 { o = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("for d in /proc/[0-9]*; do read -r n < $d/comm; case $n in nos-*) s=; while read -r k v; do case $k in Uid:|CapEff:) set -- $v; s=\"$s $k $*\";; esac; done < $d/status; echo PROC-$n-$s;; esac; done"), &[]); if o.0 { break; } sleep(Duration::from_secs(1)); } o };
+        let ok = |l: &str, name: &str, caps: &str| l.lines().any(|x| x.contains(&format!("PROC-{name}-")) && x.contains("Uid: 100 100 100 100") && x.contains(&format!("CapEff: {caps}")));
+        let l = procs.as_str();
+        if !(ok(l, "nos-interfaced", "0000000000003000") && ok(l, "nos-lacpd", "0000000000002000") && ok(l, "nos-watchdogd", "0000000000000000")) {
+            return Err(t.fail("NOS daemons are not running as uid 100 with the expected file capabilities"));
+        }
+        pass("NOS daemons run as the unprivileged nos user; interfaced has NET_ADMIN+NET_RAW, lacpd NET_RAW only, watchdog none");
+    }
     if t.pw("testpw") != "PW-42" {
         return Err(t.fail("ssh password login failed"));
     }

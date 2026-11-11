@@ -48,7 +48,11 @@ static struct svc svcs[] = {
 #ifdef NOS /* built with -DNOS when the image carries the NOS daemons (nos-build initramfs --nos) */
 	{ .uid = NOS_UID, .gid = NOS_UID, .argv = { "/usr/local/bin/nos-watchdogd" } }, /* supervises configd, ribd, bgpd, ...; sockets in /run/nos */
 #endif
+#ifdef NOS /* nos authenticates itself (watchdog, argon2id); unprivileged, the tty is opened before the drop */
+	{ .tty = "/dev/ttyS0", .uid = NOS_UID, .gid = NOS_UID, .argv = { "/usr/local/bin/nos" } },
+#else
 	{ .tty = "/dev/ttyS0", .argv = { LOGIN_PROG, "-l" } },
+#endif
 };
 #define NSVC (sizeof svcs / sizeof *svcs)
 
