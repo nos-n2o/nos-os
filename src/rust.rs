@@ -26,8 +26,12 @@ pub fn bootstrap(out: &str, base: Option<&str>, suite: Option<&str>, upto: Optio
     // ponytail: 8 jobs; rustc's generated C needs several GB per compiler process. Raise with more RAM.
     let jobs = std::thread::available_parallelism()?.get().min(8).to_string();
     let tc = format!("{out}/rust/tc"); // our musl toolchain, extracted for the final step
-    if !std::path::Path::new(&format!("{tc}/opt/nos-toolchain/bin")).exists() {
+    let want = fs::read_to_string(format!("{out}/toolchain.tar.sha256")).unwrap_or_default();
+    let marker = format!("{out}/rust/tc.sha256");
+    if fs::read_to_string(&marker).ok().as_deref() != Some(&want) || !std::path::Path::new(&format!("{tc}/opt/nos-toolchain/bin")).exists() {
+        let _ = fs::remove_dir_all(&tc); // a different toolchain: re-extract (the final step must use the current one)
         fs::create_dir_all(&tc)?;
+        fs::write(&marker, &want)?;
         let mut z = Command::new("zstd").args(["-dc", &format!("{out}/toolchain.tar.zst")]).stdout(std::process::Stdio::piped()).spawn().map_err(|e| format!("zstd: {e}"))?;
         let st = Command::new("tar").args(["-x", "-C", &tc]).stdin(z.stdout.take().unwrap()).status()?;
         if !st.success() || !z.wait()?.success() { return Err("toolchain extract failed (run nos-build toolchain first)".into()); }
@@ -90,6 +94,13 @@ fn step(s: &mut Session, v: &str, prev: &str, jobs: &str) -> Res<String> {
         return Ok(prefix);
     }
     let tarball = sbom::tarball_ver("sbom/rust.cdx.json", "rustc", v)?;
+    // The 8-job cap is for mrustc's generated C (RAM per process); x.py steps can use more. ccache shares LLVM objects between versions
+    // (LLVM changes little from release to release; paths are made relative so the per-version source dir does not miss).
+    let _ = jobs;
+    let xj = std::thread::available_parallelism()?.get().min(16);
+    s.env("CCACHE_DIR", "/build/ccache");
+    s.env("CCACHE_BASEDIR", "/build/chain");
+    s.env("CCACHE_NOHASHDIR", "1");
     ui::begin(&format!("rustc {v}: unpack"));
     s.cwd = "/build".into();
     s.run(&["mkdir", "-p", "/build/chain"])?;
@@ -97,8 +108,8 @@ fn step(s: &mut Session, v: &str, prev: &str, jobs: &str) -> Res<String> {
     s.run(&["rm", "-rf", &src, &prefix])?;
     s.run(&["tar", "-xzf", &format!("/cache/{tarball}"), "-C", "/build/chain"])?;
     s.write_file(&format!("{src}/bootstrap.toml"), &format!(
-        "change-id = \"ignore\"\n[build]\nrustc = \"{prev}/bin/rustc\"\ncargo = \"{prev}/bin/cargo\"\nvendor = true\ndocs = false\ncompiler-docs = false\nsubmodules = false\njobs = {jobs}\n\
-         [llvm]\ndownload-ci-llvm = false\nninja = false\ntargets = \"X86\"\nexperimental-targets = \"\"\n\
+        "change-id = \"ignore\"\n[build]\nrustc = \"{prev}/bin/rustc\"\ncargo = \"{prev}/bin/cargo\"\nvendor = true\ndocs = false\ncompiler-docs = false\nsubmodules = false\njobs = {xj}\n\
+         [llvm]\ndownload-ci-llvm = false\nninja = true\nccache = true\ntargets = \"X86\"\nexperimental-targets = \"\"\n\
          [rust]\nchannel = \"stable\"\ndownload-rustc = false\n"), "644")?;
     s.cwd = src.clone();
     let ld = format!("{prev}/lib/rustlib/{HOST}/lib:{prev}/lib");
