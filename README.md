@@ -79,10 +79,10 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 
 | Artifact | SHA-256 (start) | Checked |
 |---|---|---|
-| Toolchain tar | `5f6c0a2b` | hardened defaults + plugin-capable dynamic gcc (was `ad500533`, `f9c72945`). `nos-build repro` not rerun |
+| Toolchain tar | `4eba90b0` | hardened defaults + plugin-capable dynamic gcc; bookworm vs trixie identical (`nos-build repro`). Was `f9c72945` |
 | Buildenv (pass B) tar | `864f9240` | one full `nos-build all` on the new toolchain (was `9e528f13`) |
 | `initramfs.cpio` | `68f289ac` | full `all` on the new toolchain (was `1d4e091c`) |
-| Rust `rust.tar` (1.99.0, musl host) | `9d6e88a9` (old toolchain; rebuild pending) | whole chain (mrustc to 1.99.0) on bookworm and on trixie bootstraps: identical |
+| Rust `rust.tar` (1.99.0, musl host) | `94e193f9` | final step rebuilt on the new toolchain (the intermediate glibc steps are unchanged); chain across bootstraps not rechecked. Was `9d6e88a9` | whole chain (mrustc to 1.99.0) on bookworm and on trixie bootstraps: identical |
 | `bzImage` / `grubx64.efi` | `34d89ebc` / `f0d9e6eb` | kernel with GCC plugins RANDSTRUCT_FULL + STACKLEAK. Not yet rebuilt twice |
 
 Hashes are of the uncompressed tar/cpio because zstd output differs between zstd versions.
