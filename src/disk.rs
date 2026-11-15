@@ -51,7 +51,7 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn run(c: &mut Command) -> Res<()> {
-    let o = c.output()?;
+    let o = c.env("SOURCE_DATE_EPOCH", "1700000000").output()?; // mtools and mkfs.fat stamp directories with the current time otherwise
     if o.status.success() { Ok(()) } else { Err(format!("{:?}: {}", c.get_program(), String::from_utf8_lossy(&o.stderr)).into()) }
 }
 

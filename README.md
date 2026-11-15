@@ -87,7 +87,8 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 | Toolchain tar | `4eba90b0` | hardened defaults + plugin-capable dynamic gcc; bookworm vs trixie identical (`nos-build repro`). Was `f9c72945` |
 | Buildenv (pass B) tar | `864f9240` | two independent full `nos-build all` identical (was `9e528f13`) |
 | Rust `rust.tar` (1.99.0, musl host) | `94e193f9` | final step rebuilt on the new toolchain (the intermediate glibc steps are unchanged); chain across bootstraps not rechecked. Was `9d6e88a9` | whole chain (mrustc to 1.99.0) on bookworm and on trixie bootstraps: identical |
-| `bzImage` / `grubx64.efi` | `3cad4650` / `405fa7fc` | no initramfs support in the kernel; `grubx64.efi` embeds the boot signing public key. Earlier builds were identical twice; not rechecked since. `bzImage` depends on the RANDSTRUCT seed (`image/local/randstruct.seed`) and `grubx64.efi` on the signing key (`image/local/sign/`), both generated on first build and secret: comparable only between builds sharing them |
+| Disk image `out/disk/nos.img` (`--nos`) | `25369bf8` | two builds identical (root hash `11a06fe3`; needs `SOURCE_DATE_EPOCH` for mtools/mkfs.fat dir timestamps). With the same `<creds>/local/sign` keys; the IMA and gpg signatures are deterministic |
+| `bzImage` / `grubx64.efi` | `49935ede` / `405fa7fc` | IMA appraisal, no initramfs support; `grubx64.efi` embeds the boot signing public key. Rebuilt twice with the same keys: identical. `bzImage` depends on the RANDSTRUCT seed (`image/local/randstruct.seed`) and `grubx64.efi` on the signing key (`image/local/sign/`), both generated on first build and secret: comparable only between builds sharing them |
 
 Hashes are of the uncompressed tar/cpio because zstd output differs between zstd versions.
 
