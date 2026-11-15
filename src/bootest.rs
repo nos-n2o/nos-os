@@ -6,7 +6,7 @@ use std::{
     fs,
     io::Write,
     os::unix::{fs::FileExt, net::UnixStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread::sleep,
     time::Duration,
@@ -17,6 +17,9 @@ const VARS: &str = "/usr/share/edk2/ovmf/OVMF_VARS.fd";
 type E = Box<dyn std::error::Error>;
 
 struct T {
+    quiet: bool, // an expected failure: no report
+    disk: Option<PathBuf>, // boot this GPT image (nos-build disk) instead of an ESP + initramfs; it persists across the test's boots
+    base_cmd: String,
     nos: bool, // serial login is `nos`, not bash
     dir: PathBuf,
     boot: PathBuf,
@@ -70,6 +73,9 @@ impl T {
     }
 
     fn fail(&self, msg: &str) -> E {
+        if self.quiet {
+            return msg.into();
+        }
         ui::end();
         println!("FAIL: {msg}\n--- serial log tail ---");
         let s = self.serial();
@@ -118,20 +124,35 @@ impl T {
         for f in ["serial.log", "ser.sock"] {
             let _ = fs::remove_file(d.join(f));
         }
-        let esp = p("esp.img");
-        fs::File::create(&esp)?.set_len(100 << 20)?;
-        run(Command::new("mkfs.fat").args(["-F", "32", "-n", "NOSESP", &esp]))?;
-        run(Command::new("mmd").args(["-i", &esp, "::/EFI", "::/EFI/BOOT"]))?;
-        run(Command::new("mcopy").args(["-i", &esp]).arg(self.boot.join("grubx64.efi")).arg("::/EFI/BOOT/BOOTX64.EFI"))?;
-        run(Command::new("mcopy").args(["-i", &esp]).arg(self.boot.join("bzImage")).arg(&self.initrd).arg("::/"))?;
-        if !extra.is_empty() {
-            fs::write(d.join("cmdline.cfg"), format!("set extra=\"{extra}\"\n"))?;
-            run(Command::new("mcopy").args(["-i", &esp, &p("cmdline.cfg"), "::/"]))?;
-        }
         let disk = p("disk.img");
-        fs::File::create(&disk)?.set_len(110 << 20)?;
-        run(Command::new("sgdisk").args(["-o", "-n1:2048:+60M", "-t1:ef00", &disk]))?;
-        fs::OpenOptions::new().write(true).open(&disk)?.write_all_at(&fs::read(&esp)?, 2048 * 512)?;
+        if let Some(img) = self.disk.clone() {
+            let off = format!("{}@@1048576", disk); // the ESP starts at 1 MiB
+            if !Path::new(&disk).exists() {
+                fs::copy(&img, &disk)?;
+                let o = Command::new("mtype").args(["-i", &off, "::/cmdline.cfg"]).output()?;
+                self.base_cmd = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            }
+            // the kernel command line lives on the ESP; boot 2 appends nos.ip=
+            let cfg = if extra.is_empty() { self.base_cmd.clone() } else { self.base_cmd.replacen("rootwait", &format!("rootwait {extra}"), 1) };
+            fs::write(d.join("cmdline.cfg"), cfg + "\n")?;
+            run(Command::new("mcopy").args(["-o", "-i", &off, &p("cmdline.cfg"), "::/cmdline.cfg"]))?;
+        } else {
+            let esp = p("esp.img");
+            fs::File::create(&esp)?.set_len(100 << 20)?;
+            run(Command::new("mkfs.fat").args(["-F", "32", "-n", "NOSESP", &esp]))?;
+            run(Command::new("mmd").args(["-i", &esp, "::/EFI", "::/EFI/BOOT"]))?;
+            run(Command::new("mcopy").args(["-i", &esp]).arg(self.boot.join("grubx64.efi")).arg("::/EFI/BOOT/BOOTX64.EFI"))?;
+            run(Command::new("mcopy").args(["-i", &esp]).arg(self.boot.join("bzImage")).arg(&self.initrd).arg("::/"))?;
+            if !extra.is_empty() {
+                fs::write(d.join("cmdline.cfg"), format!("set extra=\"{extra}\"\n"))?;
+                run(Command::new("mcopy").args(["-i", &esp, &p("cmdline.cfg"), "::/"]))?;
+            }
+            let disk = p("disk.img");
+            fs::File::create(&disk)?.set_len(110 << 20)?;
+            run(Command::new("sgdisk").args(["-o", "-n1:2048:+60M", "-t1:ef00", &disk]))?;
+            fs::OpenOptions::new().write(true).open(&disk)?.write_all_at(&fs::read(&esp)?, 2048 * 512)?;
+
+        }
         fs::copy(VARS, p("vars.fd"))?;
         let q = Command::new("qemu-system-x86_64")
             .args(["-machine", "q35", "-enable-kvm", "-cpu", "host", "-m", "512", "-display", "none", "-no-reboot"])
@@ -156,9 +177,15 @@ impl T {
     fn poweroff(&mut self) -> Res<()> {
         if self.nos {
             // no shell on the serial console: ask init over ssh when the network is up, else just kill qemu
-            if !self.ssh(&["-o", "BatchMode=yes", "-i", &self.key()], Some("kill -USR2 1"), &[]).0 {
-                self.qemu.as_mut().unwrap().kill()?;
+            self.ssh(&["-o", "BatchMode=yes", "-i", &self.key()], Some("kill -USR2 1"), &[]); // the session dies with the shutdown: ignore its status
+            for _ in 0..50 {
+                if self.qemu.as_mut().unwrap().try_wait()?.is_some() {
+                    self.qemu = None;
+                    return Ok(());
+                }
+                sleep(Duration::from_millis(200));
             }
+            self.qemu.as_mut().unwrap().kill()?; // never reached the network (boot 1): hard stop
         } else {
             self.serial_send("kill -USR2 1\n")?;
         }
@@ -174,10 +201,13 @@ impl T {
 }
 
 /// `boot_dir` holds bzImage and grubx64.efi.
-pub fn run_test(boot_dir: &str, nos: Option<&str>) -> Res<()> {
+pub fn run_test(boot_dir: &str, nos: Option<&str>, disk: bool) -> Res<()> {
     let dir = std::env::temp_dir().join(format!("nos-boot-test-{}", std::process::id()));
     fs::create_dir_all(dir.join("creds"))?;
     let mut t = T {
+        quiet: false,
+        disk: None,
+        base_cmd: String::new(),
         boot: fs::canonicalize(boot_dir)?,
         initrd: dir.join("rootfs/initramfs.cpio.zst"),
         port: std::env::var("SSHPORT").unwrap_or_else(|_| "2222".into()),
@@ -193,7 +223,17 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>) -> Res<()> {
     fs::copy(c.join("id.pub"), c.join("authorized_keys"))?;
     let hash = Command::new("mkpasswd").args(["-m", "sha-512", "-S", "saltsalt12345678", "testpw"]).output()?;
     fs::write(c.join("root.hash"), hash.stdout)?;
-    boot::initramfs(&t.dir.join("rootfs").to_string_lossy(), &c.to_string_lossy(), nos)?;
+    if disk {
+        let o = t.dir.join("out");
+        fs::create_dir_all(o.join("boot"))?;
+        for f in ["bzImage", "grubx64.efi"] {
+            fs::copy(t.boot.join(f), o.join("boot").join(f))?;
+        }
+        crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos)?;
+        t.disk = Some(o.join("disk/nos.img"));
+    } else {
+        boot::initramfs(&t.dir.join("rootfs").to_string_lossy(), &c.to_string_lossy(), nos)?;
+    }
 
     println!("== boot 1: default cmdline (no network config)");
     t.boot_vm("")?;
@@ -242,6 +282,20 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>) -> Res<()> {
         return Err(t.fail("ssh key login failed"));
     }
     pass("ssh public key login");
+    let mut hostkey = String::new();
+    if disk {
+        // root is the verity-protected read-only ext4; /var/lib/nos is the persistent data partition (noexec, nosuid)
+        let (_, m) = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("while read -r a b c d e; do case $b in /|/var/lib/nos) echo MNT-$b-$c-$d;; esac; done < /proc/mounts"), &[]);
+        if !(m.contains("MNT-/-ext4-ro,") && m.contains("MNT-/var/lib/nos-ext4-rw,") && m.lines().any(|l| l.contains("/var/lib/nos") && l.contains("noexec") && l.contains("nosuid"))) {
+            return Err(t.fail(&format!("unexpected mounts: {m}")));
+        }
+        pass("root is read-only ext4 (dm-verity); /var/lib/nos is a persistent ext4 mounted noexec,nosuid");
+        let (ok, k) = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("echo persisted > /var/lib/nos/marker && read -r h < /var/lib/nos/ssh/ssh_host_ed25519_key.pub && echo $h"), &[]);
+        if !ok || k.is_empty() {
+            return Err(t.fail("cannot write to /var/lib/nos or no ssh host key there"));
+        }
+        hostkey = k;
+    }
     if nos.is_some() {
         // the daemons log to the console: wait for nos-configd to listen and the other daemons to connect to its diff stream
         if !t.waitfor(|l| l.contains("config IPC server listening") && l.contains("nos_interface::reconcile") && l.contains("connected to nos-configd diff stream"), 60) {
@@ -272,6 +326,45 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>) -> Res<()> {
     pass("tcp forwarding refused by sshd config");
     t.poweroff()?;
     pass("poweroff stops the VM");
+    if disk {
+        println!("== boot 3: same disk, data must have persisted");
+        t.boot_vm("nos.ip=10.0.2.15/24")?;
+        let mut got = (false, String::new());
+        for _ in 0..60 {
+            got = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("read -r m < /var/lib/nos/marker; read -r h < /var/lib/nos/ssh/ssh_host_ed25519_key.pub; echo $m $h"), &[]);
+            if got.0 {
+                break;
+            }
+            sleep(Duration::from_secs(1));
+        }
+        if got.1 != format!("persisted {hostkey}") {
+            return Err(t.fail(&format!("data did not persist across reboot: {:?}", got.1)));
+        }
+        pass("a file and the ssh host key persisted across a reboot");
+        t.poweroff()?;
+        pass("poweroff stops the VM");
+        // dm-verity: flip one byte of the ext4 superblock's volume label (mount ignores it; only the hash tree can notice) -> no boot
+        let img = t.dir.join("disk.img");
+        let info = Command::new("sgdisk").args(["-i", "2"]).arg(&img).output()?;
+        let first: u64 = String::from_utf8_lossy(&info.stdout).lines().find_map(|l| l.strip_prefix("First sector: ")?.split_whitespace().next()?.parse().ok()).ok_or("cannot read the system partition start")?;
+        let off = first * 512 + 1024 + 0x78;
+        let f = fs::OpenOptions::new().read(true).write(true).open(&img)?;
+        let mut b = [0u8; 1];
+        f.read_exact_at(&mut b, off)?;
+        f.write_all_at(&[b[0] ^ 0xff], off)?;
+        drop(f);
+        println!("== boot 4: one byte of the root partition changed");
+        t.quiet = true;
+        let booted = t.boot_vm("nos.ip=10.0.2.15/24").is_ok();
+        t.quiet = false;
+        if booted || !t.serial().contains("verity") {
+            return Err(t.fail("a tampered root partition still booted (or dm-verity did not report it)"));
+        }
+        pass("a modified root partition is refused (dm-verity)");
+        if let Some(q) = t.qemu.as_mut() {
+            q.kill()?;
+        }
+    }
     println!("boot-test: OK");
     Ok(())
 }

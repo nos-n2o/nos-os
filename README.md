@@ -46,7 +46,8 @@ cargo build --release                      # the one binary; it drives the whole
 alias nos-build=target/release/nos-build   # or: cargo run --release -- <command>
 
 nos-build all                              # whole build, ~1-2 h of compiling -> out/boot/ (+ SHA256SUMS)
-nos-build boot-test [--nos]                # boots it in QEMU, serial + ssh logins; --nos: with the NOS daemons (build them first: nos-build nos --dynamic)
+nos-build disk [--nos]                     # GPT disk: ESP + dm-verity ext4 root + persistent data (docs/disk.md)
+nos-build boot-test [--nos] [--disk]       # boots it in QEMU, serial + ssh logins; --nos: with the NOS daemons (build them first: nos-build nos --dynamic)
 nos-build rust                             # mrustc -> rustc 1.90 -> ... -> 1.99.0 (musl host), ~5 h; out/rust.tar.zst, then `nos-build image`
 nos-build nos [--dynamic]                  # build the NOS workspace (../nos) offline with that Rust; --dynamic: shared crates as .so
 nos-build rust-smoke                       # offline build of an aws-lc-rs crate with that rustc
@@ -121,6 +122,6 @@ docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 
 ## Documentation
 
-[toolchain](docs/toolchain.md) · [buildenv](docs/buildenv.md) · [kernel](docs/kernel.md) · [SBOM updates](docs/sbom-updates.md) · [boot](docs/boot.md) · [init](docs/init.md) · [rootfs and ssh](docs/rootfs.md) · [rust](docs/rust.md)
+[toolchain](docs/toolchain.md) · [buildenv](docs/buildenv.md) · [kernel](docs/kernel.md) · [SBOM updates](docs/sbom-updates.md) · [boot](docs/boot.md) · [init](docs/init.md) · [rootfs and ssh](docs/rootfs.md) · [disk](docs/disk.md) · [rust](docs/rust.md)
 
 Work is issue-driven: the `/issue` Claude Code command plans and implements labelled GitHub issues (`.claude/`).

@@ -14,6 +14,7 @@ fn flags(name: &str) -> &'static [&'static str] {
         "bash" => &["--without-bash-malloc", "--disable-readline", "--disable-history", "--disable-bang-history", "--disable-progcomp", "--disable-help-builtin"],
         "bison" => &["--disable-yacc"],
         "coreutils" => &["--disable-acl", "--disable-xattr", "--disable-libcap", "--without-selinux", "--disable-libsmack", "--enable-install-program=hostname"],
+        "e2fsprogs" => &["CPPFLAGS=-D_LARGEFILE64_SOURCE", "PKG_CONFIG=true", "ac_cv_func_lseek64=yes", "ac_cv_have_decl_lseek64=yes", "--disable-fsck", "--disable-uuidd", "--disable-e2initrd-helper", "--disable-defrag", "--disable-fuse2fs"], // musl declares lseek64 only with _LARGEFILE64_SOURCE; the bundled libuuid/libblkid are used
         "flex" => &["--disable-bootstrap"],
         "gawk" => &["--without-readline", "--without-mpfr", "--disable-extensions", "--disable-pma"],
         "grep" => &["--disable-perl-regexp"],

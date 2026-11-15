@@ -1,5 +1,6 @@
 //! nos-build: host-side build driver. Orchestrates from outside the containers; nothing of it goes into an image.
 mod boot;
+mod disk;
 mod nos;
 mod bootest;
 mod buildenv;
@@ -24,7 +25,8 @@ const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the r
   image       [--out D] [--bout D]             the shipped nos-os-buildenv image
   kernel | grub | initramfs [--out D] [--creds C] [--nos]   offline in nos-os-buildenv, into <out>/boot
   boot        [--out D] [--creds C]            kernel + grub + initramfs + SHA256SUMS
-  boot-test   [--out D]                        QEMU/OVMF boot and login test (needs host qemu, OVMF, mtools, ...)
+  disk        [--out D] [--creds C] [--nos]   GPT disk image: ESP, dm-verity ext4 root, persistent ext4 data (needs boot first)
+  boot-test   [--out D] [--nos] [--disk]                        QEMU/OVMF boot and login test (needs host qemu, OVMF, mtools, ...)
   rust        [--out D] [--upto V]              Rust compiler chain (in progress: mrustc -> rustc 1.90.0); docs/rust.md
   nos         [--out D] [--src ../nos] [--pkg \"a b\"] [--dynamic]  build the NOS workspace offline with the image's Rust (vendored on the host)
   rust-smoke  [--out D]                        offline aws-lc-rs crate build with the image's rustc (vendored on the host)
@@ -71,7 +73,8 @@ fn dispatch(a: &[String]) -> Res<()> {
         "grub" => boot::grub(&boot_dir),
         "initramfs" => boot::initramfs(&boot_dir, creds, nos_dir.as_deref()),
         "boot" => image::boot(out, creds, nos_dir.as_deref()),
-        "boot-test" => bootest::run_test(&boot_dir, nos_dir.as_deref()),
+        "disk" => disk::build(out, creds, nos_dir.as_deref()),
+        "boot-test" => bootest::run_test(&boot_dir, nos_dir.as_deref(), a.iter().any(|x| x == "--disk")),
         "kernel-smoke" => boot::smoke(),
         "rust-smoke" => rust::smoke(out),
         "nos" => nos::build(out, opt(a, "--src").unwrap_or("../nos"), &opt(a, "--pkg").map(|v| v.split_whitespace().map(String::from).collect::<Vec<_>>()).unwrap_or_default(), a.iter().any(|x| x == "--dynamic")),

@@ -173,10 +173,11 @@ fn openssh(s: &mut Session, dest: &str) -> Res<()> {
     Ok(())
 }
 
+/// The rootfs content as a gen_init_cpio-style list (also the source of the disk image's root tree). `disk`: init at /sbin/init, no device nodes.
 /// Deterministic initramfs (the kernel's gen_init_cpio, fixed mtime). Credentials are build inputs, never in git:
 /// <creds>/authorized_keys (public keys) and optional <creds>/root.hash (sha512-crypt). Default is image/ (empty keys, root locked).
 /// `nos`: a `nos-build nos --dynamic` release dir; its daemons and exactly the shared objects they need go into the image, and init gets -DNOS.
-pub fn initramfs(out: &str, creds: &str, nos: Option<&str>) -> Res<()> {
+pub fn stage(out: &str, creds: &str, nos: Option<&str>, disk: bool) -> Res<(Session, String, Vec<String>)> {
     crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
     crate::fetch::fetch("sbom/rootfs.cdx.json", "cache")?;
         let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
@@ -219,14 +220,21 @@ pub fn initramfs(out: &str, creds: &str, nos: Option<&str>) -> Res<()> {
 
     let mut l = vec![
         "dir /dev 0755 0 0".to_string(),
-        "nod /dev/console 0600 0 0 c 5 1".into(), // the kernel needs it to give init stdio
-        "nod /dev/null 0666 0 0 c 1 3".into(),
     ];
-    for d in ["proc", "sys", "run", "bin", "etc", "etc/ssh", "usr", "usr/bin", "usr/sbin", "usr/libexec", "var", "var/empty"] {
+    if !disk {
+        l.push("nod /dev/console 0600 0 0 c 5 1".into()); // the kernel needs it to give init stdio
+        l.push("nod /dev/null 0666 0 0 c 1 3".into());
+    }
+    for d in ["proc", "sys", "run", "bin", "etc", "etc/ssh", "usr", "usr/bin", "usr/sbin", "usr/libexec", "var", "var/empty", "var/lib"] {
         l.push(format!("dir /{d} 0755 0 0"));
     }
     l.extend(["dir /lib 0755 0 0", "dir /tmp 1777 0 0", "dir /root 0700 0 0", "dir /root/.ssh 0700 0 0", "slink /var/run /run 0777 0 0"].map(String::from));
-    l.push(format!("file /init {w}/init 0755 0 0"));
+    if disk {
+        l.push("dir /sbin 0755 0 0".into());
+        l.push(format!("file /sbin/init {w}/init 0755 0 0"));
+    } else {
+        l.push(format!("file /init {w}/init 0755 0 0"));
+    }
     // shared objects: musl's loader (which is also libc), libcrypto and libz
     l.push("file /lib/ld-musl-x86_64.so.1 /opt/nos-toolchain/x86_64-nos-linux-musl/usr/lib/libc.so 0755 0 0".into());
     l.push(format!("file /lib/libcrypto.so.3 {BUILDENV}/lib/libcrypto.so.3 0755 0 0"));
@@ -239,12 +247,12 @@ pub fn initramfs(out: &str, creds: &str, nos: Option<&str>) -> Res<()> {
     l.push(format!("file /usr/libexec/sshd-auth {w}/ssh/usr/libexec/sshd-auth 0755 0 0"));
     l.push(format!("file /usr/bin/ssh-keygen {w}/ssh/usr/bin/ssh-keygen 0755 0 0"));
     if nos.is_some() {
-        for d in ["usr/local", "usr/local/bin", "var/lib"] {
+        for d in ["usr/local", "usr/local/bin"] {
             l.push(format!("dir /{d} 0755 0 0"));
         }
-        l.push("dir /var/lib/nos 0750 100 100".into()); // config.yaml and state; owned by the nos user
         l.extend(nos_payload(&mut s, w)?);
     }
+    l.push("dir /var/lib/nos 0755 0 0".into()); // mount point of the persistent data partition (disk boot), else plain rootfs
     l.push("file /etc/ssh/sshd_config /src/image/etc/ssh/sshd_config 0600 0 0".into());
     l.push(format!("file /etc/shadow {w}/shadow 0600 0 0"));
     l.push(format!("file /root/.ssh/authorized_keys {w}/authorized_keys 0600 0 0"));
@@ -258,6 +266,13 @@ pub fn initramfs(out: &str, creds: &str, nos: Option<&str>) -> Res<()> {
             l.push(format!("file /etc/{f} /src/image/etc/{f} 0644 0 0"));
         }
     }
+    Ok((s, epoch, l))
+}
+
+/// Deterministic initramfs (the kernel's gen_init_cpio, fixed mtime). See `stage` for the content.
+pub fn initramfs(out: &str, creds: &str, nos: Option<&str>) -> Res<()> {
+    let (s, epoch, l) = stage(out, creds, nos, false)?;
+    let w = "/build/rootfs";
     s.write_file(&format!("{w}/list"), &(l.join("\n") + "\n"), "644")?;
 
     // The hash recorded is of the UNcompressed cpio: zstd output varies by version.

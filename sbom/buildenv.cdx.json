@@ -826,6 +826,39 @@
           "value": "releases are rare; check by hand"
         }
       ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/e2fsprogs@1.47.1",
+      "name": "e2fsprogs",
+      "version": "1.47.1",
+      "purl": "pkg:generic/e2fsprogs@1.47.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5a33dc047fd47284bca4bb10c13cfe7896377ae3d01cb81a05d406025d99e0d1"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.1/e2fsprogs-1.47.1.tar.xz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "26"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "github-tags"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "tytso/e2fsprogs"
+        }
+      ]
     }
   ]
 }

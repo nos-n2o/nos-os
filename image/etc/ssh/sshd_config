@@ -1,6 +1,6 @@
 # Bring-up sshd. Planned replacement: AuthenticationMethods none + ForceCommand nos (NOS does its own login).
 Port 22
-HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /var/lib/nos/ssh/ssh_host_ed25519_key
 PidFile none
 UsePAM no
 PermitRootLogin yes

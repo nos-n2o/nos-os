@@ -2,6 +2,7 @@
  * power signals. No config file, no dependency graph: change the table below and rebuild. */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -35,6 +36,7 @@
 struct svc {
 	const char *tty; /* give it this controlling tty (own session) */
 	int oneshot;     /* run to completion before the rest */
+	const char *unless; /* skip when this path exists (a persistent file the oneshot would create) */
 	uid_t uid;       /* nonzero: drop to this uid/gid (no supplementary groups) before exec */
 	gid_t gid;
 	char *argv[8];
@@ -43,7 +45,7 @@ struct svc {
 };
 
 static struct svc svcs[] = {
-	{ .oneshot = 1, .argv = { "/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-f", "/etc/ssh/ssh_host_ed25519_key", "-N", "" } },
+	{ .oneshot = 1, .unless = "/var/lib/nos/ssh/ssh_host_ed25519_key", .argv = { "/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-f", "/var/lib/nos/ssh/ssh_host_ed25519_key", "-N", "" } }, /* the host key is generated once, on the data partition */
 	{ .argv = { "/usr/sbin/sshd", "-D", "-e" } },
 #ifdef NOS /* built with -DNOS when the image carries the NOS daemons (nos-build initramfs --nos) */
 	{ .uid = NOS_UID, .gid = NOS_UID, .argv = { "/usr/local/bin/nos-watchdogd" } }, /* supervises configd, ribd, bgpd, ...; sockets in /run/nos */
@@ -151,6 +153,31 @@ static void net_from_cmdline(void)
 	say("%s %s/%s", ifname, ip, slash + 1);
 }
 
+/* The persistent partition (GPT name "nos-data", ext4) goes on /var/lib/nos, never executable. Absent (initramfs boot): /var/lib/nos stays on the rootfs. */
+static void mount_data(void)
+{
+	DIR *d = opendir("/sys/class/block");
+	struct dirent *e;
+	while (d && (e = readdir(d))) {
+		char path[320], buf[512] = "";
+		snprintf(path, sizeof path, "/sys/class/block/%s/uevent", e->d_name);
+		int fd = open(path, O_RDONLY), n = fd < 0 ? 0 : read(fd, buf, sizeof buf - 1);
+		if (fd >= 0)
+			close(fd);
+		buf[n > 0 ? n : 0] = 0;
+		if (!strstr(buf, "PARTNAME=nos-data\n"))
+			continue;
+		snprintf(path, sizeof path, "/dev/%s", e->d_name);
+		mkdir("/var/lib", 0755);
+		mkdir("/var/lib/nos", 0755);
+		if (mount(path, "/var/lib/nos", "ext4", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL))
+			say("mount data %s: %s", path, strerror(errno));
+		break;
+	}
+	if (d)
+		closedir(d);
+}
+
 static pid_t spawn(struct svc *s)
 {
 	pid_t p = fork();
@@ -214,8 +241,14 @@ int main(void)
 	mnt("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
 	mnt("devtmpfs", "/dev", "devtmpfs", MS_NOSUID, "mode=0755");
 	mnt("devpts", "/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "mode=0620,ptmxmode=0666");
-	mnt("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755");
-	mnt("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+	mnt("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755"); /* nothing writable is executable */
+	mnt("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=1777");
+	mount_data();
+#ifdef NOS
+	if (chown("/var/lib/nos", NOS_UID, NOS_UID) || chmod("/var/lib/nos", 0750)) /* config.yaml and state: the nos user's, persistent on the data partition */
+		say("chown /var/lib/nos: %s", strerror(errno));
+#endif
+	mkdir("/var/lib/nos/ssh", 0700);
 #ifdef NOS
 	mkdir("/run/nos", 0755);
 	if (chown("/run/nos", NOS_UID, NOS_UID))
@@ -223,7 +256,7 @@ int main(void)
 	for (size_t i = 0; i < sizeof filecaps / sizeof *filecaps; i++) {
 		struct vfs_cap_data d = { .magic_etc = VFS_CAP_REVISION_2 | VFS_CAP_FLAGS_EFFECTIVE };
 		d.data[0].permitted = filecaps[i].caps; /* inheritable stays 0 */
-		if (setxattr(filecaps[i].path, XATTR_NAME_CAPS, &d, sizeof d, 0) && errno != ENOENT)
+		if (setxattr(filecaps[i].path, XATTR_NAME_CAPS, &d, sizeof d, 0) && errno != ENOENT && errno != EROFS) /* EROFS: the disk image carries them */
 			say("setcap %s: %s", filecaps[i].path, strerror(errno));
 	}
 #endif
@@ -245,6 +278,10 @@ int main(void)
 		if (access(svcs[i].argv[0], X_OK)) {
 			say("skip %s (not installed)", svcs[i].argv[0]);
 			svcs[i].exited = -1; /* never respawn */
+			continue;
+		}
+		if (svcs[i].unless && !access(svcs[i].unless, F_OK)) {
+			svcs[i].exited = -1;
 			continue;
 		}
 		if (svcs[i].oneshot) {
