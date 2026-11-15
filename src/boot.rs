@@ -169,6 +169,9 @@ pub fn linux_pam(s: &mut Session, build: &str, dest: &str) -> Res<()> {
         s.run_quiet(&["make", "-C", d, &format!("-j{j}")])?;
     }
     s.run_quiet(&["make", "-C", "libpam", "install", &format!("DESTDIR={dest}")])?;
+    // pam_permit: Linux-PAM refuses a pam_open_session with no session module (sshd then ends every login with exit 254); NOS's stack has none of its own
+    s.run_quiet(&["make", "-C", "modules/pam_permit", &format!("-j{j}")])?;
+    s.run_quiet(&["make", "-C", "modules/pam_permit", "install", &format!("DESTDIR={dest}")])?;
     s.unset("CC");
     s.unset("CFLAGS"); // the caller's own environment (NOS's cargo build) must not inherit the recipe's
     Ok(())
@@ -286,6 +289,8 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<(Sess
         l.push(format!("file /lib/libpam.so.0 {w}/libpam.so.0 0755 0 0"));
         l.push("dir /lib/security 0755 0 0".into());
         l.push(format!("file /lib/security/pam_nos.so {w}/nos/bin/libpam_nos.so 0755 0 0")); // 0755: IMA appraises what sshd maps executable
+        s.run(&["strip", "--strip-unneeded", &format!("{w}/pam/lib/security/pam_permit.so")])?;
+        l.push(format!("file /lib/security/pam_permit.so {w}/pam/lib/security/pam_permit.so 0755 0 0"));
         l.extend(["dir /etc/pam.d 0755 0 0", "file /etc/pam.d/nos-sshd /src/image/etc/pam.d/nos-sshd 0644 0 0", "slink /usr/bin/nos /usr/local/bin/nos 0777 0 0"].map(String::from));
     }
     l.push("dir /var/lib/nos 0755 0 0".into()); // mount point of the persistent data partition (disk boot), else plain rootfs

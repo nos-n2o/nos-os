@@ -22,8 +22,9 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 | Per-binary signatures: IMA appraisal, `security.ima` on every executable and library, unsigned code refused (`EACCES`) | Done (`boot-test` checks it) |
 | Signed boot chain: GRUB enforces a per-creds key on the kernel and `cmdline.cfg` (which holds the root hash) | Done |
 | Secure Boot: signed `grubx64.efi` and kernel, key enrolled in OVMF for the test | Done (`boot-test` refuses an unsigned bootloader); enrolling on real hardware is manual |
+| NOS users over ssh: Linux-PAM, `pam_nos.so`, `nos-sshd` in a VRF, per-role uids, nscd for musl | Done on NOS images (`boot-test --nos` logs in as `admin` over ssh); root ssh and bash still shipped |
 | Rust 1.99.0 (rustc, cargo; musl-hosted) in the build image, bootstrapped from source via mrustc | Done (`nos-build rust`, docs/rust.md); not in the runtime image |
-| NOS itself running on the image | **Not yet** (NOS is built for glibc today; needs a musl build) |
+| NOS daemons and `nos` shell on the image (musl, shared objects) | Done: watchdog with per-role uids, `nos` on serial and ssh; `nos-restd` (REST) is not built yet (its jemalloc crate does not link as a shared object) |
 | Upstream signature checks | Done: 41 of 47 SBOM components verified against pinned keys (`sbom/keys/`), 6 unsigned upstream and listed (`nos-build verify-sbom`) |
 
 ## How it fits together
@@ -74,11 +75,11 @@ To be able to log in over ssh, add public keys to `image/authorized_keys` and op
 - **Kernel**: tinyconfig plus tracked fragments in `kernel/fragments/`: x86_64, EFI stub, serial console, virtio, the networking NOS uses (VRF, bridge, bonding, VXLAN, tc, TCP-MD5/AO, ...) and hardening incl. GCC plugins RANDSTRUCT_FULL and STACKLEAK (KASLR, stack protector, FORTIFY, hardened usercopy, init-on-alloc, PTI, retpoline, seccomp). **No modules**, no BPF syscall, kexec, /dev/mem, io_uring. The build fails if a requested option does not survive Kconfig or a forbidden one (`kernel/forbidden.txt`) is on. Why each option exists: [docs/kernel.md](docs/kernel.md).
 - **GRUB**: UEFI only, one `grubx64.efi` with an explicit minimal module list and its config embedded. No module directory on disk.
 - **Init** (`init/init.c`, ~190 lines of C): mounts, optional static IP from the kernel cmdline (`nos.ip=A.B.C.D/N`, absent means no network), a compile-time service table, reaping, power signals. No config file or dependency graph on purpose. [docs/init.md](docs/init.md)
-- **ssh**: OpenSSH `sshd` only, dynamically linked against musl (`/lib/ld-musl-x86_64.so.1`), `libcrypto.so.3` and `libz.so.1` (no client, scp or sftp; no PAM), key and password login for now, host key generated at each boot. [docs/rootfs.md](docs/rootfs.md)
+- **ssh**: OpenSSH `sshd` only, dynamically linked against musl (`/lib/ld-musl-x86_64.so.1`), `libcrypto.so.3` and `libz.so.1` (no client, scp or sftp). Default image: PAM-less, key and password login for now. NOS images: built `--with-pam` (Linux-PAM from the SBOM, `pam_nos.so`), NOS users log in with their NOS password over `nos-sshd` and land in `nos` (`docs/rootfs.md`), next to the bring-up root ssh, host key generated at each boot. [docs/rootfs.md](docs/rootfs.md)
 - **Serial console**: GRUB, kernel and a login program on `ttyS0` (115200 8N1).
 
 ### Bring-up shortcuts (temporary, by design)
-- In the default image the serial console gives an **unauthenticated bash**, and ssh allows root with key or password. In a NOS image (`-DNOS`, `disk --nos`) the serial console runs `nos` itself as uid 100 (it authenticates through the watchdog, argon2id; first boot seeds `admin`/`admin`: change it). ssh is still the root bring-up one: next is `AuthenticationMethods none` + `ForceCommand nos`, then dropping bash.
+- In the default image the serial console gives an **unauthenticated bash**, and ssh allows root with key or password. In a NOS image (`-DNOS`, `disk --nos`) the serial console runs `nos` itself as uid 100 (it authenticates through the watchdog, argon2id; first boot seeds `admin`/`admin`: change it). ssh: NOS users log in through PAM and the watchdog (`nos-sshd`), the root bring-up ssh and bash are still there until the boot test no longer needs them.
 
 ## Reproducibility
 
@@ -89,7 +90,7 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 | Toolchain tar | `4eba90b0` | hardened defaults + plugin-capable dynamic gcc; bookworm vs trixie identical (`nos-build repro`). Was `f9c72945` |
 | Buildenv (pass B) tar | `8aa4abcd` | with e2fsprogs; one build since (the two-build check was `864f9240`, before e2fsprogs) |
 | Rust `rust.tar` (1.99.0, musl host) | `94e193f9` | final step rebuilt on the new toolchain (the intermediate glibc steps are unchanged); chain across bootstraps not rechecked. Was `9d6e88a9` |
-| Disk image `out/disk/nos.img` (`--nos`) | `b04654f6` | two builds identical (root hash `11a06fe3`; needs `SOURCE_DATE_EPOCH` for mtools/mkfs.fat dir timestamps and a fixed signing time for sbsign). With the same `<creds>/local/sign` keys; the IMA and gpg signatures are deterministic |
+| Disk image `out/disk/nos.img` (`--nos`) | `02e60da0` | two builds identical (root hash `8682021e`; with Linux-PAM, `pam_nos.so`, nscd, NOS as of 2026-11-15; needs `SOURCE_DATE_EPOCH` for mtools/mkfs.fat dir timestamps and a fixed signing time for sbsign). With the same `<creds>/local/sign` keys; the IMA and gpg signatures are deterministic |
 | `bzImage` / `grubx64.efi` | `49935ede` / `0d83722a` | IMA appraisal, no initramfs support; `grubx64.efi` embeds the boot signing public key. Rebuilt twice with the same keys: identical. `bzImage` depends on the RANDSTRUCT seed (`image/local/randstruct.seed`) and `grubx64.efi` on the signing key (`image/local/sign/`), both generated on first build and secret: comparable only between builds sharing them |
 
 Hashes are of the uncompressed tar/cpio because zstd output differs between zstd versions.
@@ -120,7 +121,7 @@ docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 ## Roadmap
 
 - Build NOS for musl (it is glibc/dynamic today) and run `nos-watchdogd` under this init: `/run/nos`, `/var/lib/nos`, a `nos` user, file capabilities.
-- Make `nos` the login program on ssh too (serial is done in NOS images); remove bash from the shipped image.
+- NOS users already log in over ssh (PAM + nos-sshd, `docs/rootfs.md`); remove bash and the bring-up root ssh from the shipped image, restrict ssh to chosen NOS users (NOS #1001).
 - Installer for the disk image and Secure Boot key enrollment on real hardware (sb.crt as db; today manual).
 - Real NIC drivers per target hardware.
 - Pin the trixie base image by digest if `nos-build repro` becomes CI.

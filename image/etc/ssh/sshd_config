@@ -1,4 +1,4 @@
-# Bring-up sshd. Planned replacement: AuthenticationMethods none + ForceCommand nos (NOS does its own login).
+# Bring-up sshd (root, key or password). NOS users log in through nos-sshd + PAM instead (docs/rootfs.md); this one goes once the boot test no longer needs it.
 Port 22
 HostKey /var/lib/nos/ssh/ssh_host_ed25519_key
 PidFile none

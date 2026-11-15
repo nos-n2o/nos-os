@@ -23,6 +23,7 @@ struct T {
     stale_sig: bool, // boot_vm leaves cmdline.cfg.sig as it is (invalid after the edit)
     base_cmd: String,
     nos: bool, // serial login is `nos`, not bash
+    nic2: bool, // a second NIC (eth1, 10.0.3.0/24) whose port 22 is forwarded to `port2`: where nos-sshd listens
     dir: PathBuf,
     port: String,
     qemu: Option<Child>,
@@ -108,6 +109,73 @@ impl T {
         }
     }
 
+    /// Type `lines` into the console over one connection, answering the shell's cursor-position query (ESC[6n) like a real terminal, one line per `ms[i]` ms.
+    fn serial_drive(&self, lines: &[(&str, u64)]) -> Res<()> {
+        let r = UnixStream::connect(self.dir.join("ser.sock"))?;
+        let mut w = r.try_clone()?;
+        let mut ans = r.try_clone()?;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let st = stop.clone();
+        let mut r = r;
+        r.set_read_timeout(Some(Duration::from_millis(100)))?;
+        let h = std::thread::spawn(move || {
+            let (mut buf, mut acc) = ([0u8; 4096], Vec::<u8>::new());
+            while !st.load(std::sync::atomic::Ordering::Relaxed) {
+                if let Ok(n) = std::io::Read::read(&mut r, &mut buf) {
+                    if n == 0 { break; }
+                    acc.extend(&buf[..n]); // the 115200 baud console splits the 4-byte query across reads
+                    if acc.windows(4).any(|x| x == b"\x1b[6n") {
+                        let _ = ans.write_all(b"\x1b[24;1R");
+                        acc.clear();
+                    }
+                    let keep = acc.len().saturating_sub(3);
+                    acc.drain(..keep);
+                }
+            }
+        });
+        for (l, ms) in lines {
+            w.write_all(format!("{l}\n").as_bytes())?;
+            sleep(Duration::from_millis(*ms));
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = h.join();
+        Ok(())
+    }
+
+    fn port2(&self) -> u32 {
+        self.port.parse::<u32>().unwrap_or(2222) + 1
+    }
+
+    /// An interactive ssh login as `user` with `pw` (askpass) to the second NIC's forward: `input` is typed into the session, whatever it prints comes back.
+    fn ssh_shell(&self, user: &str, pw: &str, input: &str) -> String {
+        let me = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        let mut c = Command::new("ssh");
+        c.args(["-tt", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=10", "-o", "PreferredAuthentications=keyboard-interactive,password", "-o", "PubkeyAuthentication=no", "-o", "NumberOfPasswordPrompts=1", "-p", &self.port2().to_string()])
+            .arg(format!("{user}@127.0.0.1")).envs([("SSH_ASKPASS", me.as_str()), ("SSH_ASKPASS_REQUIRE", "force"), ("NOS_ASKPASS_PW", pw)])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let Ok(mut ch) = c.spawn() else { return String::new() };
+        let mut si = ch.stdin.take().unwrap();
+        let input = input.to_string();
+        std::thread::spawn(move || {
+            sleep(Duration::from_secs(4)); // the shell prints its prompt first
+            for l in input.lines() {
+                let _ = si.write_all(format!("{l}\r").as_bytes());
+                sleep(Duration::from_millis(700));
+            }
+            sleep(Duration::from_secs(2));
+        });
+        let h = std::thread::spawn({ let mut o = ch.stdout.take().unwrap(); move || { let mut b = vec![]; let _ = std::io::Read::read_to_end(&mut o, &mut b); b } });
+        let he = std::thread::spawn({ let mut o = ch.stderr.take().unwrap(); move || { let mut b = vec![]; let _ = std::io::Read::read_to_end(&mut o, &mut b); b } });
+        for _ in 0..40 {
+            if ch.try_wait().ok().flatten().is_some() { break; }
+            sleep(Duration::from_millis(500));
+        }
+        let _ = ch.kill();
+        let _ = ch.wait();
+        let (o, e) = (h.join().unwrap_or_default(), he.join().unwrap_or_default());
+        format!("{}{}", String::from_utf8_lossy(&o), if std::env::var_os("BOOT_TEST_ONLY_SSH").is_some() { format!("\n[ssh stderr] {}", String::from_utf8_lossy(&e)) } else { String::new() })
+    }
+
     fn key(&self) -> String {
         self.dir.join("creds/id").to_string_lossy().into_owned()
     }
@@ -145,6 +213,7 @@ impl T {
             .args(["-drive", &format!("if=pflash,format=raw,readonly=on,file={OVMF}"), "-drive", &format!("if=pflash,format=raw,file={}", p("vars.fd"))])
             .args(["-drive", &format!("if=none,id=d0,format=raw,file={disk}"), "-device", "virtio-blk-pci,drive=d0"])
             .args(["-netdev", &format!("user,id=n0,hostfwd=tcp:127.0.0.1:{}-:22", self.port), "-device", "virtio-net-pci,netdev=n0", "-device", "virtio-rng-pci"])
+            .args(if self.nic2 { vec!["-netdev".to_string(), format!("user,id=n1,net=10.0.3.0/24,hostfwd=tcp:127.0.0.1:{}-:22", self.port2()), "-device".into(), "virtio-net-pci,netdev=n1".into()] } else { vec![] })
             .args(["-chardev", &format!("socket,id=s0,path={},server=on,wait=off,logfile={}", p("ser.sock"), p("serial.log")), "-serial", "chardev:s0"])
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
         self.qemu = Some(q);
@@ -199,6 +268,7 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         port: std::env::var("SSHPORT").unwrap_or_else(|_| "2222".into()),
         qemu: None,
         nos: nos.is_some(),
+        nic2: false,
         dir,
     };
 
@@ -217,6 +287,9 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, None)?;
     t.disk = o.join("disk/nos.img");
 
+    let only_ssh = std::env::var_os("BOOT_TEST_ONLY_SSH").is_some(); // development: skip boots 1-3 (needs --nos)
+    let mut hostkey = String::new();
+    if !only_ssh {
     println!("== boot 1: default cmdline (no network config)");
     t.boot_vm("")?;
     pass("GRUB -> kernel -> init -> login program on ttyS0");
@@ -264,7 +337,6 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         return Err(t.fail("ssh key login failed"));
     }
     pass("ssh public key login");
-    let hostkey;
     {
         // root is the verity-protected read-only ext4; /var/lib/nos is the persistent data partition (noexec, nosuid)
         let (_, m) = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("while read -r a b c d e; do case $b in /|/var/lib/nos) echo MNT-$b-$c-$d;; esac; done < /proc/mounts"), &[]);
@@ -308,7 +380,9 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     pass("tcp forwarding refused by sshd config");
     t.poweroff()?;
     pass("poweroff stops the VM");
+    }
     {
+        if !only_ssh {
         println!("== boot 3: same disk, data must have persisted");
         t.boot_vm("nos.ip=10.0.2.15/24")?;
         let mut got = (false, String::new());
@@ -325,6 +399,40 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         pass("a file and the ssh host key persisted across a reboot");
         t.poweroff()?;
         pass("poweroff stops the VM");
+        }
+        if nos.is_some() {
+            println!("== boot 3b: a NOS user logs in over ssh (nos-sshd, pam_nos.so, nscd): password checked by the watchdog, `nos` as the shell");
+            t.nic2 = true;
+            t.boot_vm("nos.ip=10.0.2.15/24")?;
+            if !t.waitfor(|l| l.contains("config IPC server listening") && l.contains("connected to nos-configd diff stream"), 60) {
+                return Err(t.fail("NOS daemons did not come up"));
+            }
+            // login (one connection, so the shell's cursor query gets answered) and configure: the ssh listener lives in a VRF, so eth1 goes into routing table rt1 and the server is pinned to its address
+            let mut cmds = vec![("admin", 800), ("admin", 3000)];
+            cmds.extend(["configure s1", "edit interface eth1", "set address 10.0.3.15/24", "set routing-table rt1", "top", "edit routing-table rt1", "set ssh-server port 22", "set ssh-server address 10.0.3.15", "top", "commit"].map(|c| (c, 1200)));
+            t.serial_drive(&cmds)?;
+            if !t.waitfor(|l| l.contains("transaction 's1' committed"), 20) {
+                return Err(t.fail("could not commit the ssh-server configuration over the serial console"));
+            }
+            if !t.waitfor(|l| l.contains("ssh listening"), 60) {
+                return Err(t.fail("nos-sshd did not start listening"));
+            }
+            let out = t.ssh_shell("admin", "admin", "show hostname\nexit\n");
+            if !out.contains("NOS interactive shell") {
+                return Err(t.fail(&format!("ssh login as the NOS user admin did not reach the nos shell: {out:?}")));
+            }
+            pass("ssh login as the NOS user admin (password through PAM and the watchdog) lands in the nos shell");
+            if t.ssh_shell("admin", "wrong", "exit\n").contains("NOS interactive shell") {
+                return Err(t.fail("a wrong NOS password was accepted over ssh"));
+            }
+            pass("a wrong password is refused over ssh");
+            t.poweroff()?;
+            pass("poweroff stops the VM");
+            t.nic2 = false;
+        }
+        if only_ssh {
+            return Ok(());
+        }
         // GRUB: a cmdline.cfg edit whose signature no longer matches (here: a different root hash would be the attack) must not boot
         println!("== boot 4: cmdline.cfg changed, signature stale");
         t.quiet = true;

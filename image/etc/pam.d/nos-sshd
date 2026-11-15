@@ -1,3 +1,5 @@
 # PAM stack for sshd (#987): every login is checked by nos-watchdogd, no local fallback.
 auth    required pam_nos.so
 account required pam_nos.so
+# NOS's stack has no session line; Linux-PAM then fails pam_open_session and sshd ends the login (exit 254)
+session optional pam_permit.so
