@@ -1,6 +1,7 @@
 //! nos-build: host-side build driver. Orchestrates from outside the containers; nothing of it goes into an image.
 mod boot;
 mod disk;
+mod sb;
 mod sign;
 mod nos;
 mod bootest;

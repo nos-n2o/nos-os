@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-const OVMF: &str = "/usr/share/edk2/ovmf/OVMF_CODE.fd";
+const OVMF: &str = "/usr/share/edk2/ovmf/OVMF_CODE.secboot.fd"; // Secure Boot capable build; the keys are enrolled per boot
 const VARS: &str = "/usr/share/edk2/ovmf/OVMF_VARS.fd";
 type E = Box<dyn std::error::Error>;
 
@@ -139,9 +139,9 @@ impl T {
             crate::sign::sign(&crate::sign::key(&self.keys)?, &d.join("cmdline.cfg"))?;
             run(Command::new("mcopy").args(["-o", "-i", &off, &p("cmdline.cfg.sig"), "::/cmdline.cfg.sig"]))?;
         }
-        fs::copy(VARS, p("vars.fd"))?;
+        crate::sb::enroll(&crate::sb::keys(&crate::sign::keys(&self.keys)?)?, Path::new(VARS), &d.join("vars.fd"))?;
         let q = Command::new("qemu-system-x86_64")
-            .args(["-machine", "q35", "-enable-kvm", "-cpu", "host", "-m", "512", "-display", "none", "-no-reboot"])
+            .args(["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on", "-enable-kvm", "-cpu", "host", "-m", "512", "-display", "none", "-no-reboot"])
             .args(["-drive", &format!("if=pflash,format=raw,readonly=on,file={OVMF}"), "-drive", &format!("if=pflash,format=raw,file={}", p("vars.fd"))])
             .args(["-drive", &format!("if=none,id=d0,format=raw,file={disk}"), "-device", "virtio-blk-pci,drive=d0"])
             .args(["-netdev", &format!("user,id=n0,hostfwd=tcp:127.0.0.1:{}-:22", self.port), "-device", "virtio-net-pci,netdev=n0", "-device", "virtio-rng-pci"])
@@ -364,8 +364,24 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
             let _ = q.wait();
         }
         t.qemu = None;
+        // Secure Boot: the unsigned GRUB straight from the build must be refused by the firmware
+        println!("== boot 6: unsigned grubx64.efi on the ESP");
+        let off = format!("{}@@1048576", t.dir.join("disk.img").display());
+        run(Command::new("mcopy").args(["-o", "-i", &off]).arg(Path::new(boot_dir).join("grubx64.efi")).arg("::/EFI/BOOT/BOOTX64.EFI"))?;
+        t.quiet = true;
+        let booted = t.boot_vm("nos.ip=10.0.2.15/24").is_ok();
+        t.quiet = false;
+        if booted || t.serial().contains("Linux version") {
+            return Err(t.fail("the firmware ran an unsigned GRUB with Secure Boot on"));
+        }
+        pass("an unsigned bootloader is refused by Secure Boot");
+        if let Some(q) = t.qemu.as_mut() {
+            let _ = q.kill();
+            let _ = q.wait();
+        }
+        t.qemu = None;
         // IMA: a disk whose ssh-keygen lost its signature (still verity-valid, it is part of the image) must not run it
-        println!("== boot 6: one executable without an IMA signature");
+        println!("== boot 7: one executable without an IMA signature");
         crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, Some("usr/bin/ssh-keygen"))?;
         let _ = fs::remove_file(t.dir.join("disk.img"));
         t.boot_vm("")?;

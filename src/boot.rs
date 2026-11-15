@@ -141,7 +141,7 @@ pub fn grub(out: &str, creds: &str) -> Res<()> {
     s.run(&["tar", "--sort=name", &format!("--mtime=@{epoch}"), "--owner=0", "--group=0", "--numeric-owner", "-cf", "/tmp/memdisk.tar", "-C", "/tmp/md", "boot"])?;
     crate::ui::begin("grub: mkimage");
     s.run(&["/tmp/gr/opt/grub/bin/grub-mkimage", "-O", "x86_64-efi", "-d", "/tmp/gr/opt/grub/lib/grub/x86_64-efi", "-p", "(memdisk)/boot/grub",
-        "-m", "/tmp/memdisk.tar", "--pubkey", "/sign/pub.gpg", "-o", "/tmp/grubx64.efi",
+        "-m", "/tmp/memdisk.tar", "--disable-shim-lock", "--pubkey", "/sign/pub.gpg", "-o", "/tmp/grubx64.efi",
         "part_gpt", "fat", "normal", "linux", "boot", "configfile", "echo", "test", "search", "search_fs_file", "serial", "terminal", "memdisk", "tar", "halt", "pgp", "gcry_rsa", "gcry_sha256"])?;
     let o = Path::new(out);
     s.fetch_file("/tmp/grubx64.efi", &o.join("grubx64.efi"))?;

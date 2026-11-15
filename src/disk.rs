@@ -160,6 +160,12 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Op
     }
     fs::write(stage.join("cmdline.cfg"), &cmdline)?;
     let key = keyhome.clone();
+    let sbdir = crate::sb::keys(&keyhome)?;
+    // Firmware checks GRUB, and (GRUB 2.12 starts the kernel stub with LoadImage) the kernel, against the enrolled db. GRUB has no shim
+    // (mkimage --disable-shim-lock); its own gpg check on the kernel and cmdline.cfg (below) stays on top, and covers cmdline.cfg, which firmware does not.
+    for f in ["bzImage", "BOOTX64.EFI"] {
+        crate::sb::sign(&sbdir, &stage.join(f))?;
+    }
     for f in ["bzImage", "cmdline.cfg"] {
         crate::sign::sign(&key, &stage.join(f))?; // GRUB enforces these (boot/grub.cfg); the root hash is only as trusted as cmdline.cfg
     }
