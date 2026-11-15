@@ -243,7 +243,7 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<(Sess
             roothash = h.trim_end_matches('\n').to_string();
         }
     }
-    let roothash = if roothash.is_empty() { "!" } else { &roothash };
+    let roothash = if roothash.is_empty() || nos.is_some() { "!" } else { &roothash };
     s.write_file(&format!("{w}/shadow"), &format!("root:{roothash}:20000:0:99999:7:::\nsshd:!:20000:0:99999:7:::\n"), "600")?;
     s.write_file(&format!("{w}/authorized_keys"), &fs::read_to_string(format!("{creds}/authorized_keys"))?, "600")?;
     let pam = if nos.is_some() {
@@ -270,12 +270,17 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<(Sess
     l.push(format!("file /lib/libcrypto.so.3 {BUILDENV}/lib/libcrypto.so.3 0755 0 0"));
     l.push(format!("file /lib/libz.so.1.3.1 {BUILDENV}/lib/libz.so.1.3.1 0755 0 0"));
     l.push("slink /lib/libz.so.1 libz.so.1.3.1 0777 0 0".into());
-    l.push(format!("file /bin/bash {BUILDENV}/bin/bash 0755 0 0"));
-    l.push("slink /bin/sh bash 0777 0 0".into());
+    if nos.is_none() {
+        // bring-up only: NOS images have no shell, no root login and no ssh outside nos-sshd
+        l.push(format!("file /bin/bash {BUILDENV}/bin/bash 0755 0 0"));
+        l.push("slink /bin/sh bash 0777 0 0".into());
+        l.push(format!("file /usr/bin/ssh-keygen {w}/ssh/usr/bin/ssh-keygen 0755 0 0"));
+        l.push("file /etc/ssh/sshd_config /src/image/etc/ssh/sshd_config 0600 0 0".into());
+        l.push(format!("file /root/.ssh/authorized_keys {w}/authorized_keys 0600 0 0"));
+    }
     l.push(format!("file /usr/sbin/sshd {w}/ssh/usr/sbin/sshd 0755 0 0"));
     l.push(format!("file /usr/libexec/sshd-session {w}/ssh/usr/libexec/sshd-session 0755 0 0"));
     l.push(format!("file /usr/libexec/sshd-auth {w}/ssh/usr/libexec/sshd-auth 0755 0 0"));
-    l.push(format!("file /usr/bin/ssh-keygen {w}/ssh/usr/bin/ssh-keygen 0755 0 0"));
     if nos.is_some() {
         for d in ["usr/local", "usr/local/bin"] {
             l.push(format!("dir /{d} 0755 0 0"));
@@ -294,14 +299,14 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<(Sess
         l.extend(["dir /etc/pam.d 0755 0 0", "file /etc/pam.d/nos-sshd /src/image/etc/pam.d/nos-sshd 0644 0 0", "slink /usr/bin/nos /usr/local/bin/nos 0777 0 0"].map(String::from));
     }
     l.push("dir /var/lib/nos 0755 0 0".into()); // mount point of the persistent data partition (disk boot), else plain rootfs
-    l.push("file /etc/ssh/sshd_config /src/image/etc/ssh/sshd_config 0600 0 0".into());
     l.push(format!("file /etc/shadow {w}/shadow 0600 0 0"));
-    l.push(format!("file /root/.ssh/authorized_keys {w}/authorized_keys 0600 0 0"));
     for f in ["passwd", "group", "shells"] {
         if nos.is_some() {
             // the unprivileged `nos` user (uid/gid 100, no login shell, home /var/lib/nos) next to the image's own entries; /usr/bin/nos is the NOS users' shell
-            let extra = match f { "passwd" => "nos:x:100:100:NOS:/var/lib/nos:/bin/false\n", "group" => "nos:x:100:\n", _ => "/usr/bin/nos\n" };
-            s.write_file(&format!("{w}/{f}"), &(fs::read_to_string(format!("image/etc/{f}"))? + extra), "644")?;
+            let extra = match f { "passwd" => "nos:x:100:100:NOS:/var/lib/nos:/bin/false\n", "group" => "nos:x:100:\n", _ => "" };
+            // NOS images: root has no shell and no password; /etc/shells is only `nos`
+            let base = if f == "shells" { "/usr/bin/nos\n".to_string() } else { fs::read_to_string(format!("image/etc/{f}"))?.replace("/bin/bash", "/bin/false") };
+            s.write_file(&format!("{w}/{f}"), &(base + extra), "644")?;
             l.push(format!("file /etc/{f} {w}/{f} 0644 0 0"));
         } else {
             l.push(format!("file /etc/{f} /src/image/etc/{f} 0644 0 0"));

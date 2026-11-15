@@ -80,6 +80,9 @@ impl T {
         ui::end();
         println!("FAIL: {msg}\n--- serial log tail ---");
         let s = self.serial();
+        if let Some(f) = std::env::var_os("BOOT_TEST_SERIAL_COPY") {
+            let _ = fs::write(f, &s); // development: the whole console log, not just its tail
+        }
         let l: Vec<&str> = s.lines().collect();
         for x in &l[l.len().saturating_sub(30)..] {
             println!("{x}");
@@ -231,16 +234,8 @@ impl T {
 
     fn poweroff(&mut self) -> Res<()> {
         if self.nos {
-            // no shell on the serial console: ask init over ssh when the network is up, else just kill qemu
-            self.ssh(&["-o", "BatchMode=yes", "-i", &self.key()], Some("kill -USR2 1"), &[]); // the session dies with the shutdown: ignore its status
-            for _ in 0..50 {
-                if self.qemu.as_mut().unwrap().try_wait()?.is_some() {
-                    self.qemu = None;
-                    return Ok(());
-                }
-                sleep(Duration::from_millis(200));
-            }
-            self.qemu.as_mut().unwrap().kill()?; // never reached the network (boot 1): hard stop
+            // no shell and no root ssh in NOS images: the data is saved (`save`, journaled ext4), then the VM is stopped hard
+            self.qemu.as_mut().unwrap().kill()?;
         } else {
             self.serial_send("kill -USR2 1\n")?;
         }
@@ -287,9 +282,11 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, None)?;
     t.disk = o.join("disk/nos.img");
 
-    let only_ssh = std::env::var_os("BOOT_TEST_ONLY_SSH").is_some(); // development: skip boots 1-3 (needs --nos)
     let mut hostkey = String::new();
-    if !only_ssh {
+    if nos.is_some() {
+        nos_boots(&mut t)?;
+    }
+    if nos.is_none() {
     println!("== boot 1: default cmdline (no network config)");
     t.boot_vm("")?;
     pass("GRUB -> kernel -> init -> login program on ttyS0");
@@ -299,21 +296,6 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
             return Err(t.fail("serial command did not run"));
         }
         pass("serial login runs commands");
-    } else if !t.waitfor(|l| l.contains("login:"), 10) {
-        return Err(t.fail("nos did not present a login prompt on the serial console"));
-    } else {
-        pass("serial console runs `nos` as the login program (no shell)");
-        // first boot: nos-configd seeds admin/admin; the login goes through the watchdog (needs the daemons up)
-        if !t.waitfor(|l| l.contains("config IPC server listening") && l.contains("connected to nos-configd diff stream"), 60) {
-            return Err(t.fail("NOS daemons did not come up"));
-        }
-        t.serial_send("admin\n")?;
-        sleep(Duration::from_millis(500));
-        t.serial_send("admin\n")?;
-        if !t.waitfor(|l| l.contains("login accepted") && l.contains("NOS interactive shell"), 20) {
-            return Err(t.fail("admin/admin did not reach the nos shell"));
-        }
-        pass("serial login as admin reaches the nos shell (a real terminal answers its cursor query)");
     }
     if t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("true"), &[]).0 {
         return Err(t.fail("ssh reachable although no IP was configured"));
@@ -350,22 +332,6 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         }
         hostkey = k;
     }
-    if nos.is_some() {
-        // the daemons log to the console: wait for nos-configd to listen and the other daemons to connect to its diff stream
-        if !t.waitfor(|l| l.contains("config IPC server listening") && l.contains("nos_interface::reconcile") && l.contains("connected to nos-configd diff stream"), 60) {
-            return Err(t.fail("NOS daemons did not come up (configd not listening / daemons not connected on the console)"));
-        }
-        pass("nos-watchdogd runs under init and supervises the NOS daemons (configd up, interfaced/lacpd/lldpd connected)");
-        // per-role uids (watchdog --child-gid): interfaced 10007, lacpd 10008; file capabilities give interfaced NET_ADMIN|NET_RAW (0x3000), lacpd NET_RAW (0x2000), the watchdog (uid 100) setuid/setgid/chown/kill (0xe1)
-        // bash builtins only: the image has no grep or ps
-        let (_, procs) = { let mut o = (false, String::new()); for _ in 0..20 { o = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("for d in /proc/[0-9]*; do read -r n < $d/comm; case $n in nos-*) s=; while read -r k v; do case $k in Uid:|CapEff:) set -- $v; s=\"$s $k $*\";; esac; done < $d/status; echo PROC-$n-$s;; esac; done"), &[]); if o.0 { break; } sleep(Duration::from_secs(1)); } o };
-        let ok = |l: &str, name: &str, uid: u32, caps: &str| l.lines().any(|x| x.contains(&format!("PROC-{name}-")) && x.contains(&format!("Uid: {uid} {uid} {uid} {uid}")) && x.contains(&format!("CapEff: {caps}")));
-        let l = procs.as_str();
-        if !(ok(l, "nos-interfaced", 10007, "0000000000003000") && ok(l, "nos-lacpd", 10008, "0000000000002000") && ok(l, "nos-watchdogd", 100, "00000000000000e1")) {
-            return Err(t.fail("NOS daemons are not running as their role uids with the expected file capabilities"));
-        }
-        pass("NOS daemons run as their own role uids; interfaced has NET_ADMIN+NET_RAW, lacpd NET_RAW only; the watchdog (uid 100) only setuid/setgid/chown/kill");
-    }
     if t.pw("testpw") != "PW-42" {
         return Err(t.fail("ssh password login failed"));
     }
@@ -382,7 +348,7 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     pass("poweroff stops the VM");
     }
     {
-        if !only_ssh {
+        if nos.is_none() {
         println!("== boot 3: same disk, data must have persisted");
         t.boot_vm("nos.ip=10.0.2.15/24")?;
         let mut got = (false, String::new());
@@ -399,39 +365,6 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         pass("a file and the ssh host key persisted across a reboot");
         t.poweroff()?;
         pass("poweroff stops the VM");
-        }
-        if nos.is_some() {
-            println!("== boot 3b: a NOS user logs in over ssh (nos-sshd, pam_nos.so, nscd): password checked by the watchdog, `nos` as the shell");
-            t.nic2 = true;
-            t.boot_vm("nos.ip=10.0.2.15/24")?;
-            if !t.waitfor(|l| l.contains("config IPC server listening") && l.contains("connected to nos-configd diff stream"), 60) {
-                return Err(t.fail("NOS daemons did not come up"));
-            }
-            // login (one connection, so the shell's cursor query gets answered) and configure: the ssh listener lives in a VRF, so eth1 goes into routing table rt1 and the server is pinned to its address
-            let mut cmds = vec![("admin", 800), ("admin", 3000)];
-            cmds.extend(["configure s1", "edit interface eth1", "set address 10.0.3.15/24", "set routing-table rt1", "top", "edit routing-table rt1", "set ssh-server port 22", "set ssh-server address 10.0.3.15", "top", "commit"].map(|c| (c, 1200)));
-            t.serial_drive(&cmds)?;
-            if !t.waitfor(|l| l.contains("transaction 's1' committed"), 20) {
-                return Err(t.fail("could not commit the ssh-server configuration over the serial console"));
-            }
-            if !t.waitfor(|l| l.contains("ssh listening"), 60) {
-                return Err(t.fail("nos-sshd did not start listening"));
-            }
-            let out = t.ssh_shell("admin", "admin", "show hostname\nexit\n");
-            if !out.contains("NOS interactive shell") {
-                return Err(t.fail(&format!("ssh login as the NOS user admin did not reach the nos shell: {out:?}")));
-            }
-            pass("ssh login as the NOS user admin (password through PAM and the watchdog) lands in the nos shell");
-            if t.ssh_shell("admin", "wrong", "exit\n").contains("NOS interactive shell") {
-                return Err(t.fail("a wrong NOS password was accepted over ssh"));
-            }
-            pass("a wrong password is refused over ssh");
-            t.poweroff()?;
-            pass("poweroff stops the VM");
-            t.nic2 = false;
-        }
-        if only_ssh {
-            return Ok(());
         }
         // GRUB: a cmdline.cfg edit whose signature no longer matches (here: a different root hash would be the attack) must not boot
         println!("== boot 4: cmdline.cfg changed, signature stale");
@@ -490,14 +423,101 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         t.qemu = None;
         // IMA: a disk whose ssh-keygen lost its signature (still verity-valid, it is part of the image) must not run it
         println!("== boot 7: one executable without an IMA signature");
-        crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, Some("usr/bin/ssh-keygen"))?;
+        let victim = if nos.is_some() { "usr/sbin/nscd" } else { "usr/bin/ssh-keygen" }; // an executable init starts
+        crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, Some(victim))?;
         let _ = fs::remove_file(t.dir.join("disk.img"));
         t.boot_vm("")?;
-        if !t.waitfor(|l| l.contains("nos-init: exec /usr/bin/ssh-keygen: Permission denied"), 20) {
+        if !t.waitfor(|l| l.contains(&format!("nos-init: exec /{victim}: Permission denied")), 20) {
             return Err(t.fail("an executable without a signature was not refused by IMA"));
         }
         pass("an executable without an IMA signature is refused (Permission denied)");
     }
     println!("boot-test: OK");
     Ok(())
+}
+
+/// The NOS image has no shell and no root ssh: everything is driven through the `nos` shell (serial, then ssh as a NOS user) and judged by what init and
+/// the daemons print on the console. Two boots on the same disk: configure and save; then the saved configuration comes back by itself.
+fn nos_boots(t: &mut T) -> Res<()> {
+    t.nic2 = true; // eth1 (10.0.3.15) in a VRF carries nos-sshd and nos-restd
+    println!("== boot 1: NOS image: serial login, configuration, ssh and REST as a NOS user");
+    t.boot_vm("")?;
+    pass("GRUB -> kernel -> init -> login program on ttyS0");
+    if !t.waitfor(|l| l.contains("login:"), 10) {
+        return Err(t.fail("nos did not present a login prompt on the serial console"));
+    }
+    pass("serial console runs `nos` as the login program (no shell)");
+    let s = t.serial();
+    if !(s.contains("nos-init: mount / ext4 ro,") && s.contains("nos-init: mount /var/lib/nos ext4 rw,") && s.lines().any(|l| l.contains("mount /var/lib/nos") && l.contains("noexec") && l.contains("nosuid"))) {
+        return Err(t.fail("unexpected mounts"));
+    }
+    pass("root is read-only ext4 (dm-verity); /var/lib/nos is a persistent ext4 mounted noexec,nosuid");
+    if !t.waitfor(|l| l.contains("config IPC server listening") && l.contains("nos_interface::reconcile") && l.contains("connected to nos-configd diff stream"), 60) {
+        return Err(t.fail("NOS daemons did not come up"));
+    }
+    pass("nos-watchdogd runs under init and supervises the NOS daemons");
+    // login (one connection, so the shell's cursor query gets answered) and configure: the listeners live in a VRF, so eth1 goes into routing table rt1
+    let mut cmds = vec![("admin", 800), ("admin", 3000)];
+    cmds.extend(["configure s1", "edit interface eth1", "set address 10.0.3.15/24", "set routing-table rt1", "top", "edit routing-table rt1", "set ssh-server port 22", "set ssh-server address 10.0.3.15", "set rest-api port 8080", "set rest-api address 10.0.3.15", "top", "commit", "save"].map(|c| (c, 1200)));
+    t.serial_drive(&cmds)?;
+    if !t.waitfor(|l| l.contains("transaction 's1' committed"), 20) {
+        return Err(t.fail("could not commit the configuration over the serial console"));
+    }
+    pass("serial login as admin reaches the nos shell; interface, ssh-server and rest-api committed");
+    if !t.waitfor(|l| l.contains("ssh listening") && l.contains("rest api listening"), 60) {
+        return Err(t.fail("nos-sshd / nos-restd did not start listening"));
+    }
+    pass("nos-sshd and nos-restd listen in the VRF");
+    // per-role uids (watchdog --child-gid), as the watchdog logs them when it starts each daemon
+    let s = strip_ansi(&t.serial());
+    let uid = |n: &str, u: u32| s.lines().any(|l| l.contains(&format!("starting process={n}")) && l.contains(&format!("uid={u} ")));
+    if !(uid("nos-interfaced", 10007) && uid("nos-lacpd", 10008) && uid("nos-restd[rt1]", 10011) && uid("nos-sshd[rt1]", 0)) {
+        return Err(t.fail("daemons did not start under their role uids"));
+    }
+    pass("daemons run under their own role uids (interfaced 10007, lacpd 10008, restd 10011, nos-sshd root)");
+    let out = t.ssh_shell("admin", "admin", "show hostname\nexit\n");
+    if !out.contains("NOS interactive shell") {
+        return Err(t.fail(&format!("ssh login as the NOS user admin did not reach the nos shell: {out:?}")));
+    }
+    pass("ssh login as the NOS user admin (password through PAM and the watchdog) lands in the nos shell");
+    if t.ssh_shell("admin", "wrong", "exit\n").contains("NOS interactive shell") {
+        return Err(t.fail("a wrong NOS password was accepted over ssh"));
+    }
+    pass("a wrong password is refused over ssh");
+    let fp = |s: &str| s.lines().rev().find_map(|l| l.split("host key fingerprint=").nth(1).map(|x| x.split_whitespace().next().unwrap_or("").to_string()));
+    let key1 = fp(&strip_ansi(&t.serial())).ok_or("no host key fingerprint on the console")?;
+    t.poweroff()?;
+    pass("VM stopped");
+
+    println!("== boot 2: same disk: the saved configuration and the ssh host key come back");
+    t.boot_vm("")?;
+    if !t.waitfor(|l| l.contains("ssh listening") && l.contains("rest api listening"), 90) {
+        return Err(t.fail("the saved ssh-server / rest-api configuration did not come back"));
+    }
+    if fp(&strip_ansi(&t.serial())).as_deref() != Some(key1.as_str()) {
+        return Err(t.fail("the ssh host key changed across a reboot"));
+    }
+    pass("configuration saved on the data partition and the ssh host key persisted across a reboot");
+    if !t.ssh_shell("admin", "admin", "exit\n").contains("NOS interactive shell") {
+        return Err(t.fail("ssh login failed after the reboot"));
+    }
+    pass("ssh login still works after the reboot");
+    t.poweroff()?;
+    t.nic2 = false;
+    Ok(())
+}
+
+/// The daemons' tracing output colors its field names: drop the CSI sequences before matching `key=value`.
+fn strip_ansi(s: &str) -> String {
+    let (mut o, mut it) = (String::new(), s.chars().peekable());
+    while let Some(c) = it.next() {
+        if c == '\x1b' && it.peek() == Some(&'[') {
+            for d in it.by_ref() {
+                if d.is_ascii_alphabetic() { break; }
+            }
+        } else {
+            o.push(c);
+        }
+    }
+    o
 }

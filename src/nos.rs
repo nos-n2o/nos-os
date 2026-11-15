@@ -59,6 +59,13 @@ pub fn build(out: &str, src: &str, pkgs: &[String], dynamic: bool) -> Res<()> {
             );
             fs::write(&cb, s.replace(needle, &format!("{patch}{needle}")))?;
         }
+        // nos-restd's jemalloc global allocator: with every crate a shared object, each one gets its own __rust_alloc shim and memory allocated through
+        // one is freed through another (jemalloc then segfaults on a foreign pointer). The dynamic image uses musl's malloc for restd instead.
+        let rm = copy.join("rest/src/main.rs");
+        let t = fs::read_to_string(&rm)?;
+        let needle = "#[cfg(not(feature = \"dhat-heap\"))]\n#[global_allocator]\nstatic ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;";
+        if t.matches(needle).count() != 1 { return Err("nos-restd's allocator declaration changed: update the patch in src/nos.rs".into()); }
+        fs::write(&rm, t.replace(needle, "// (dynamic build: system allocator)"))?;
         // registry/vendored crates are assumed immutable by cargo: drop its cached results for the one whose build script we patched
         for sub in ["build", ".fingerprint"] {
             if let Ok(rd) = fs::read_dir(work.join(format!("target-dyn/release/{sub}"))) {
@@ -89,10 +96,9 @@ pub fn build(out: &str, src: &str, pkgs: &[String], dynamic: bool) -> Res<()> {
     s.cwd = "/nos".into();
     ui::begin("nos: cargo build --release (offline)");
     let mut a = vec!["cargo", "build", "--release", "--offline", "--locked", "--config", "/work/config.toml"];
-    // ponytail: nos-rest (nos-restd) does not link in the dynamic build: its jemalloc crate becomes a shared object that drops the unreferenced
-    // _rjem_* symbols the daemon needs. Left out (no REST API in the image yet); nos-nss is a glibc NSS module, useless on musl.
+    // nos-nss is a glibc NSS module, useless on musl.
     if pkgs.is_empty() {
-        a.extend(["--workspace", "--exclude", "nos-e2e", "--exclude", "nos-provision", "--exclude", "nos-nss", "--exclude", "nos-rest"]);
+        a.extend(["--workspace", "--exclude", "nos-e2e", "--exclude", "nos-provision", "--exclude", "nos-nss"]);
     }
     for p in pkgs {
         a.extend(["-p", p]);

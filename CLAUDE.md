@@ -22,7 +22,7 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 ## Status and next steps (keep in sync with README.md)
 - Done and booted under QEMU/OVMF: toolchain, buildenv (pass A/B), kernel, GRUB, init, OpenSSH, serial login. All artifacts reproducible across Debian bookworm/trixie bootstraps.
 - Also done: disk image (verity root, persistent data, no initramfs) and GRUB signature enforcement (key under `<creds>/local/sign/`, gitignored).
-- Also done: ssh login of NOS users on NOS images (Linux-PAM + `pam_nos.so` + `nos-sshd`, per-role uids, an nscd for musl); the root ssh and bash are still there for bring-up.
+- Also done: ssh login of NOS users on NOS images (Linux-PAM + `pam_nos.so` + `nos-sshd`, per-role uids, an nscd for musl); NOS images have no bash and no root ssh (the default image keeps them for bring-up). `nos-restd` runs.
 - Also done: IMA per-binary signatures and Secure Boot (cert enrolled only in the QEMU test; real hardware enrollment is manual).
 - Also done: upstream signature checks (issue #1; six components are unsigned upstream and listed).
 - Not done: installer.

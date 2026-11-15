@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <linux/reboot.h>
+#include <mntent.h>
 #include <net/if.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -41,8 +42,10 @@ struct svc {
 };
 
 static struct svc svcs[] = {
+#ifndef NOS /* NOS images: no shell and no sshd of our own; nos-sshd (spawned by the watchdog) owns the host key and sshd */
 	{ .oneshot = 1, .unless = "/var/lib/nos/ssh/ssh_host_ed25519_key", .argv = { "/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-f", "/var/lib/nos/ssh/ssh_host_ed25519_key", "-N", "" } }, /* the host key is generated once, on the data partition */
-	{ .argv = { "/usr/sbin/sshd", "-D", "-e" } }, /* bring-up root ssh (port 22); NOS images also get nos-sshd (watchdog-spawned when the config pins ssh-server) */
+	{ .argv = { "/usr/sbin/sshd", "-D", "-e" } }, /* bring-up root ssh (port 22) */
+#endif
 #ifdef NOS /* built with -DNOS when the image carries the NOS daemons (nos-build disk --nos) */
 	{ .uid = NSCD_UID, .gid = NSCD_UID, .argv = { "/usr/sbin/nscd" } }, /* the NOS users (nos-configd writes /run/nos-users/passwd) resolvable by sshd */
 	/* supervises configd, ribd, bgpd, ...; sockets in /run/nos. --child-gid: every daemon runs as its own role uid in group nos (file caps setuid/setgid/chown/kill) */
@@ -284,6 +287,15 @@ int main(void)
 		} else {
 			svcs[i].pid = spawn(&svcs[i]);
 		}
+	}
+	{ /* what the boot test checks without a shell: the root is read-only, the data partition is persistent and never executable */
+		FILE *m = setmntent("/proc/mounts", "r");
+		struct mntent *e;
+		while (m && (e = getmntent(m)))
+			if (!strcmp(e->mnt_dir, "/") || !strcmp(e->mnt_dir, "/var/lib/nos"))
+				say("mount %s %s %s", e->mnt_dir, e->mnt_type, e->mnt_opts);
+		if (m)
+			endmntent(m);
 	}
 	say("ready");
 
