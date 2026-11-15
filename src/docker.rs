@@ -43,6 +43,10 @@ impl Session {
         Ok(Session { name, env: vec![], cwd: "/".into() })
     }
 
+    pub fn unset(&mut self, k: &str) {
+        self.env.retain(|(a, _)| a != k);
+    }
+
     pub fn env(&mut self, k: &str, v: &str) {
         self.env.retain(|(a, _)| a != k);
         self.env.push((k.into(), v.into()));

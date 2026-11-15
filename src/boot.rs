@@ -151,7 +151,31 @@ pub fn grub(out: &str, creds: &str) -> Res<()> {
 
 /// Dynamic (musl, libcrypto.so, libz.so) sshd (+ sshd-session, sshd-auth) and ssh-keygen installed into `dest`/usr (inside the container). No ssh client, scp, sftp,
 /// PAM, utmp, kerberos or security-key support.
-fn openssh(s: &mut Session, dest: &str) -> Res<()> {
+/// Linux-PAM's libpam alone (the one module, pam_nos.so, comes from NOS), built dynamic in `build`, installed under `dest` (`lib/`, `usr/include/security`).
+/// Called by `nos-build nos` (NOS's pam crate links -lpam) and by the rootfs stage (sshd --with-pam, libpam.so.0 in /lib): same recipe, same bytes.
+pub fn linux_pam(s: &mut Session, build: &str, dest: &str) -> Res<()> {
+    let tarball = sbom::tarball("sbom/rootfs.cdx.json", "linux-pam")?;
+    s.cwd = "/".into();
+    s.run(&["rm", "-rf", build, dest])?;
+    s.run(&["mkdir", "-p", build, dest])?;
+    s.run(&["tar", "-xf", &format!("/cache/{tarball}"), "-C", build, "--strip-components=1"])?;
+    s.cwd = build.into();
+    s.env("CC", "gcc");
+    s.env("CFLAGS", "-O2 -ffile-prefix-map=/build=.");
+    s.run_quiet(&["./configure", "--prefix=/usr", "--libdir=/lib", "--sysconfdir=/etc", "--enable-securedir=/lib/security", "--disable-static", "--disable-nis", "--disable-audit", "--disable-selinux",
+        "--disable-econf", "--disable-logind", "--disable-db", "--disable-doc", "--disable-regenerate-docu", "--disable-prelude", "--disable-openssl", "--disable-examples"])?;
+    let j = std::thread::available_parallelism()?.get().to_string();
+    for d in ["libpam_internal", "libpam"] {
+        s.run_quiet(&["make", "-C", d, &format!("-j{j}")])?;
+    }
+    s.run_quiet(&["make", "-C", "libpam", "install", &format!("DESTDIR={dest}")])?;
+    s.unset("CC");
+    s.unset("CFLAGS"); // the caller's own environment (NOS's cargo build) must not inherit the recipe's
+    Ok(())
+}
+
+/// `pam`: the libpam tree from `linux_pam` (NOS images: sshd authenticates through PAM); None: no PAM.
+fn openssh(s: &mut Session, dest: &str, pam: Option<&str>) -> Res<()> {
     let tarball = sbom::tarball("sbom/rootfs.cdx.json", "openssh")?;
     s.cwd = "/".into();
     s.run(&["rm", "-rf", "/build/openssh"])?;
@@ -160,11 +184,12 @@ fn openssh(s: &mut Session, dest: &str) -> Res<()> {
     s.cwd = "/build/openssh".into();
     s.env("CC", "gcc");
     s.env("CFLAGS", "-O2 -ffile-prefix-map=/build=.");
-    s.env("CPPFLAGS", &format!("-I{BUILDENV}/include"));
-    s.env("LD_LIBRARY_PATH", &format!("{BUILDENV}/lib")); // configure's test programs run before anything is installed
-    s.env("LDFLAGS", &format!("-L{BUILDENV}/lib")); // dynamic: libcrypto and libz are shared objects in the rootfs /lib
+    let (pinc, plib) = pam.map_or((String::new(), String::new()), |p| (format!(" -I{p}/usr/include"), format!(":{p}/lib")));
+    s.env("CPPFLAGS", &format!("-I{BUILDENV}/include{pinc}"));
+    s.env("LD_LIBRARY_PATH", &format!("{BUILDENV}/lib{plib}")); // configure's test programs run before anything is installed
+    s.env("LDFLAGS", &format!("-L{BUILDENV}/lib{}", plib.replace(':', " -L"))); // dynamic: libcrypto, libz (and libpam) are shared objects in the rootfs /lib
     s.run_quiet(&["./configure", "--prefix=/usr", "--without-rpath", "--sysconfdir=/etc/ssh", "--libexecdir=/usr/libexec", "--with-privsep-path=/var/empty",
-        "--without-pam", "--without-selinux", "--disable-strip", "--disable-security-key",
+        if pam.is_some() { "--with-pam" } else { "--without-pam" }, "--without-selinux", "--disable-strip", "--disable-security-key",
         "--disable-utmp", "--disable-utmpx", "--disable-wtmp", "--disable-wtmpx", "--disable-lastlog", "--disable-pututline", "--disable-pututxline",
         &format!("--with-ssl-dir={BUILDENV}"), &format!("--with-zlib={BUILDENV}")])?;
     let j = std::thread::available_parallelism()?.get().to_string();
@@ -205,6 +230,10 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<(Sess
     cc.extend(["-o", init_out.as_str(), "/src/init/init.c"]);
     s.run(&cc)?;
     s.run(&["strip", "--strip-unneeded", &format!("{w}/init")])?;
+    if nos.is_some() {
+        s.run(&["gcc", "-O2", "-static", "-Wall", "-Wextra", "-std=gnu11", "-ffile-prefix-map=/src=.", "-o", &format!("{w}/nscd"), "/src/init/nscd.c"])?;
+        s.run(&["strip", "--strip-unneeded", &format!("{w}/nscd")])?;
+    }
     let mut roothash = String::new();
     for f in ["image/local/root.hash".to_string(), format!("{creds}/root.hash")] {
         if let Ok(h) = fs::read_to_string(&f) {
@@ -214,8 +243,15 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<(Sess
     let roothash = if roothash.is_empty() { "!" } else { &roothash };
     s.write_file(&format!("{w}/shadow"), &format!("root:{roothash}:20000:0:99999:7:::\nsshd:!:20000:0:99999:7:::\n"), "600")?;
     s.write_file(&format!("{w}/authorized_keys"), &fs::read_to_string(format!("{creds}/authorized_keys"))?, "600")?;
+    let pam = if nos.is_some() {
+        crate::ui::begin("rootfs: linux-pam");
+        linux_pam(&mut s, "/build/pam-src", &format!("{w}/pam"))?;
+        Some(format!("{w}/pam"))
+    } else {
+        None
+    };
     crate::ui::begin("rootfs: openssh");
-    openssh(&mut s, &format!("{w}/ssh"))?;
+    openssh(&mut s, &format!("{w}/ssh"), pam.as_deref())?;
 
     let mut l = vec![
         "dir /dev 0755 0 0".to_string(),
@@ -242,15 +278,24 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<(Sess
             l.push(format!("dir /{d} 0755 0 0"));
         }
         l.extend(nos_payload(&mut s, w)?);
+        l.push(format!("file /usr/sbin/nscd {w}/nscd 0755 0 0"));
+        // PAM: libpam, the one module (NOS's pam_nos.so: the watchdog checks the password), its stack, and `nos` as the login shell of NOS users
+        let libpam = s.out(&["readlink", "-f", &format!("{w}/pam/lib/libpam.so.0")])?;
+        s.run(&["cp", libpam.trim(), &format!("{w}/libpam.so.0")])?;
+        s.run(&["strip", "--strip-unneeded", &format!("{w}/libpam.so.0")])?;
+        l.push(format!("file /lib/libpam.so.0 {w}/libpam.so.0 0755 0 0"));
+        l.push("dir /lib/security 0755 0 0".into());
+        l.push(format!("file /lib/security/pam_nos.so {w}/nos/bin/libpam_nos.so 0755 0 0")); // 0755: IMA appraises what sshd maps executable
+        l.extend(["dir /etc/pam.d 0755 0 0", "file /etc/pam.d/nos-sshd /src/image/etc/pam.d/nos-sshd 0644 0 0", "slink /usr/bin/nos /usr/local/bin/nos 0777 0 0"].map(String::from));
     }
     l.push("dir /var/lib/nos 0755 0 0".into()); // mount point of the persistent data partition (disk boot), else plain rootfs
     l.push("file /etc/ssh/sshd_config /src/image/etc/ssh/sshd_config 0600 0 0".into());
     l.push(format!("file /etc/shadow {w}/shadow 0600 0 0"));
     l.push(format!("file /root/.ssh/authorized_keys {w}/authorized_keys 0600 0 0"));
     for f in ["passwd", "group", "shells"] {
-        if nos.is_some() && f != "shells" {
-            // the unprivileged `nos` user (uid/gid 100, no login shell, home /var/lib/nos) next to the image's own entries
-            let extra = if f == "passwd" { "nos:x:100:100:NOS:/var/lib/nos:/bin/false\n" } else { "nos:x:100:\n" };
+        if nos.is_some() {
+            // the unprivileged `nos` user (uid/gid 100, no login shell, home /var/lib/nos) next to the image's own entries; /usr/bin/nos is the NOS users' shell
+            let extra = match f { "passwd" => "nos:x:100:100:NOS:/var/lib/nos:/bin/false\n", "group" => "nos:x:100:\n", _ => "/usr/bin/nos\n" };
             s.write_file(&format!("{w}/{f}"), &(fs::read_to_string(format!("image/etc/{f}"))? + extra), "644")?;
             l.push(format!("file /etc/{f} {w}/{f} 0644 0 0"));
         } else {
@@ -295,20 +340,26 @@ fn nos_payload(s: &mut Session, w: &str) -> Res<Vec<String>> {
     let list = s.out(&["find", "/nos-bin", "-maxdepth", "1", "-type", "f", "-perm", "-u+x", "-name", "nos*", "-not", "-name", "*.d"])?;
     let mut bins: Vec<String> = list.lines().map(String::from).collect();
     bins.sort();
+    let pam_mod = "/nos-bin/libpam_nos.so".to_string(); // loaded by libpam from /lib/security, not an executable of ours; its shared objects ship like the daemons'
+    let mut todo0 = bins.clone();
+    todo0.push(pam_mod.clone());
     s.run(&["mkdir", "-p", &format!("{w}/nos/bin"), &format!("{w}/nos/lib")])?;
+    s.run(&["cp", &pam_mod, &format!("{w}/nos/bin/libpam_nos.so")])?;
+    s.run(&["strip", "--strip-unneeded", "-R", ".rustc", &format!("{w}/nos/bin/libpam_nos.so")])?;
     let mut l = vec![];
-    let (mut seen, mut todo) = (std::collections::BTreeSet::new(), bins.clone());
+    let (mut seen, mut todo) = (std::collections::BTreeSet::new(), todo0);
     for b in &bins {
         let name = b.rsplit('/').next().unwrap();
         let to = format!("{w}/nos/bin/{name}");
         s.run(&["cp", b, &to])?;
         s.run(&["strip", "--strip-unneeded", &to])?;
-        l.push(format!("file /usr/local/bin/{name} {to} 0755 0 0"));
+        // `nos` is setgid nos (gid 100): the NOS users' own uids are outside the group that alone reaches /run/nos
+        l.push(format!("file /usr/local/bin/{name} {to} {} 0 {}", if name == "nos" { "2755" } else { "0755" }, if name == "nos" { 100 } else { 0 }));
     }
     while let Some(f) = todo.pop() {
         for line in s.out(&["readelf", "-d", &f])?.lines().filter(|x| x.contains("(NEEDED)")) {
             let n = line.split('[').nth(1).and_then(|x| x.split(']').next()).unwrap_or("").to_string();
-            if n == "libc.so" || n.is_empty() || !seen.insert(n.clone()) {
+            if n == "libc.so" || n == "libpam.so.0" || n.is_empty() || !seen.insert(n.clone()) {
                 continue;
             }
             let src = [format!("/nos-bin/deps/{n}"), format!("{rustlib}/{n}")].into_iter().find(|p| s.capture(&["test", "-f", p]).map(|r| r.1).unwrap_or(false))

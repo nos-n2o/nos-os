@@ -284,15 +284,15 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
             return Err(t.fail("NOS daemons did not come up (configd not listening / daemons not connected on the console)"));
         }
         pass("nos-watchdogd runs under init and supervises the NOS daemons (configd up, interfaced/lacpd/lldpd connected)");
-        // unprivileged: every nos-* process runs as uid 100; file capabilities give interfaced NET_ADMIN|NET_RAW (0x3000), lacpd NET_RAW (0x2000)
+        // per-role uids (watchdog --child-gid): interfaced 10007, lacpd 10008; file capabilities give interfaced NET_ADMIN|NET_RAW (0x3000), lacpd NET_RAW (0x2000), the watchdog (uid 100) setuid/setgid/chown/kill (0xe1)
         // bash builtins only: the image has no grep or ps
         let (_, procs) = { let mut o = (false, String::new()); for _ in 0..20 { o = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("for d in /proc/[0-9]*; do read -r n < $d/comm; case $n in nos-*) s=; while read -r k v; do case $k in Uid:|CapEff:) set -- $v; s=\"$s $k $*\";; esac; done < $d/status; echo PROC-$n-$s;; esac; done"), &[]); if o.0 { break; } sleep(Duration::from_secs(1)); } o };
-        let ok = |l: &str, name: &str, caps: &str| l.lines().any(|x| x.contains(&format!("PROC-{name}-")) && x.contains("Uid: 100 100 100 100") && x.contains(&format!("CapEff: {caps}")));
+        let ok = |l: &str, name: &str, uid: u32, caps: &str| l.lines().any(|x| x.contains(&format!("PROC-{name}-")) && x.contains(&format!("Uid: {uid} {uid} {uid} {uid}")) && x.contains(&format!("CapEff: {caps}")));
         let l = procs.as_str();
-        if !(ok(l, "nos-interfaced", "0000000000003000") && ok(l, "nos-lacpd", "0000000000002000") && ok(l, "nos-watchdogd", "0000000000000000")) {
-            return Err(t.fail("NOS daemons are not running as uid 100 with the expected file capabilities"));
+        if !(ok(l, "nos-interfaced", 10007, "0000000000003000") && ok(l, "nos-lacpd", 10008, "0000000000002000") && ok(l, "nos-watchdogd", 100, "00000000000000e1")) {
+            return Err(t.fail("NOS daemons are not running as their role uids with the expected file capabilities"));
         }
-        pass("NOS daemons run as the unprivileged nos user; interfaced has NET_ADMIN+NET_RAW, lacpd NET_RAW only, watchdog none");
+        pass("NOS daemons run as their own role uids; interfaced has NET_ADMIN+NET_RAW, lacpd NET_RAW only; the watchdog (uid 100) only setuid/setgid/chown/kill");
     }
     if t.pw("testpw") != "PW-42" {
         return Err(t.fail("ssh password login failed"));

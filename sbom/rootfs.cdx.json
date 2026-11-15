@@ -50,6 +50,43 @@
           "value": "7168B983815A5EEF59A4ADFD2A3F414E736060BA"
         }
       ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/linux-pam@1.6.1",
+      "name": "linux-pam",
+      "version": "1.6.1",
+      "purl": "pkg:generic/linux-pam@1.6.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f8923c740159052d719dbfc2a2f81942d68dd34fcaf61c706a02c9b80feeef8e"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/linux-pam/linux-pam/releases/download/v1.6.1/Linux-PAM-1.6.1.tar.xz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "2"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "1.7 and later build with meson only; the recipe uses autotools (1.6.x)"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://github.com/linux-pam/linux-pam/releases/download/v1.6.1/Linux-PAM-1.6.1.tar.xz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "296D6F29A020808E8717A8842DB5BD89A340AEB7"
+        }
+      ]
     }
   ]
 }

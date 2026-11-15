@@ -18,12 +18,17 @@ const DATA_MB: u64 = 64;
 const MB: u64 = 1 << 20;
 
 /// File capabilities carried by the ext4 root (what the NOS Dockerfile's setcap lines grant); what the NOS Dockerfile's setcap lines grant.
+const CHOWN: u32 = 1 << 0;
+const KILL: u32 = 1 << 5;
+const SETGID: u32 = 1 << 6;
+const SETUID: u32 = 1 << 7;
 const NET_BIND: u32 = 1 << 10;
 const NET_ADMIN: u32 = 1 << 12;
 const NET_RAW: u32 = 1 << 13;
 const CAPS: &[(&str, u32)] = &[
     ("nos-ribd", NET_ADMIN | NET_RAW), ("nos-interfaced", NET_ADMIN | NET_RAW), ("nos-bgpd", NET_RAW | NET_BIND), ("nos-ospfd", NET_RAW),
     ("nos-ospfv3d", NET_RAW), ("nos-lacpd", NET_RAW), ("nos-lldpd", NET_RAW), ("nos-fdbd", NET_ADMIN), ("nos-restd", NET_RAW),
+    ("nos-watchdogd", SETUID | SETGID | CHOWN | KILL), // per-role uids (--child-gid): what the NOS Dockerfile grants it
 ];
 
 /// dm-verity hash tree (format v1, sha256, salt prepended, 4 KiB blocks), top level first as the kernel expects. Returns (tree, root hash).

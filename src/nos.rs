@@ -72,17 +72,27 @@ pub fn build(out: &str, src: &str, pkgs: &[String], dynamic: bool) -> Res<()> {
     }
     let m = fs::metadata(".")?;
     let (s_, w_) = (src.to_string_lossy().into_owned(), work.to_string_lossy().into_owned());
-    let mut s = Session::start_as("nos-os-buildenv", &[(&s_, "/nos", true), (&w_, "/work", false)], Some(&format!("{}:{}", m.uid(), m.gid())))?;
+    crate::fetch::fetch("sbom/rootfs.cdx.json", "cache")?;
+    let mut s = Session::start_as("nos-os-buildenv", &[(&s_, "/nos", true), (&w_, "/work", false), ("cache", "/cache", true)], Some(&format!("{}:{}", m.uid(), m.gid())))?;
     s.env("HOME", "/tmp");
+    // nos-pam (pam_nos.so) links -lpam: the same Linux-PAM the rootfs ships, built here into the work dir
+    ui::begin("nos: linux-pam");
+    crate::boot::linux_pam(&mut s, "/work/pam-src", "/work/pam")?;
+    s.env("LIBRARY_PATH", "/work/pam/lib");
     if dynamic {
         s.env("NOS_AWS_LC_SHARED", "1"); // read by the patched aws-lc-sys build script
+        // ponytail: libstd is a shared object built with unwinding, and rustc refuses to link it into a panic=abort crate (NOS's release profile sets abort,
+        // #419): the dynamic build unwinds. A panic in a daemon task then no longer takes the process down; the static build keeps abort.
+        s.env("CARGO_PROFILE_RELEASE_PANIC", "unwind");
     }
     s.env("CARGO_TARGET_DIR", if dynamic { "/work/target-dyn" } else { "/work/target" });
     s.cwd = "/nos".into();
     ui::begin("nos: cargo build --release (offline)");
     let mut a = vec!["cargo", "build", "--release", "--offline", "--locked", "--config", "/work/config.toml"];
+    // ponytail: nos-rest (nos-restd) does not link in the dynamic build: its jemalloc crate becomes a shared object that drops the unreferenced
+    // _rjem_* symbols the daemon needs. Left out (no REST API in the image yet); nos-nss is a glibc NSS module, useless on musl.
     if pkgs.is_empty() {
-        a.extend(["--workspace", "--exclude", "nos-e2e", "--exclude", "nos-provision"]);
+        a.extend(["--workspace", "--exclude", "nos-e2e", "--exclude", "nos-provision", "--exclude", "nos-nss", "--exclude", "nos-rest"]);
     }
     for p in pkgs {
         a.extend(["-p", p]);

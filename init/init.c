@@ -25,6 +25,7 @@
 #define LOGIN_PROG "/bin/bash" /* becomes /usr/bin/nos once NOS runs here: it authenticates itself */
 #ifdef NOS
 #define NOS_UID 100 /* the unprivileged `nos` user (nos-build generates /etc/passwd with it) */
+#define NSCD_UID 101 /* runs /usr/sbin/nscd: NOS users for musl (see init/nscd.c) */
 #endif
 #define BACKOFF 1              /* seconds between respawns */
 
@@ -41,9 +42,11 @@ struct svc {
 
 static struct svc svcs[] = {
 	{ .oneshot = 1, .unless = "/var/lib/nos/ssh/ssh_host_ed25519_key", .argv = { "/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-f", "/var/lib/nos/ssh/ssh_host_ed25519_key", "-N", "" } }, /* the host key is generated once, on the data partition */
-	{ .argv = { "/usr/sbin/sshd", "-D", "-e" } },
+	{ .argv = { "/usr/sbin/sshd", "-D", "-e" } }, /* bring-up root ssh (port 22); NOS images also get nos-sshd (watchdog-spawned when the config pins ssh-server) */
 #ifdef NOS /* built with -DNOS when the image carries the NOS daemons (nos-build disk --nos) */
-	{ .uid = NOS_UID, .gid = NOS_UID, .argv = { "/usr/local/bin/nos-watchdogd" } }, /* supervises configd, ribd, bgpd, ...; sockets in /run/nos */
+	{ .uid = NSCD_UID, .gid = NSCD_UID, .argv = { "/usr/sbin/nscd" } }, /* the NOS users (nos-configd writes /run/nos-users/passwd) resolvable by sshd */
+	/* supervises configd, ribd, bgpd, ...; sockets in /run/nos. --child-gid: every daemon runs as its own role uid in group nos (file caps setuid/setgid/chown/kill) */
+	{ .uid = NOS_UID, .gid = NOS_UID, .argv = { "/usr/local/bin/nos-watchdogd", "--child-gid", "100" } },
 #endif
 #ifdef NOS /* nos authenticates itself (watchdog, argon2id); unprivileged, the tty is opened before the drop */
 	{ .tty = "/dev/ttyS0", .uid = NOS_UID, .gid = NOS_UID, .argv = { "/usr/local/bin/nos" } },
@@ -243,8 +246,12 @@ int main(void)
 	mkdir("/var/lib/nos/ssh", 0700);
 #ifdef NOS
 	mkdir("/run/nos", 0755);
-	if (chown("/run/nos", NOS_UID, NOS_UID))
+	if (chown("/run/nos", NOS_UID, NOS_UID) || chmod("/run/nos", 01770)) /* group nos only: the role daemons and `nos` (setgid nos) */
 		say("chown /run/nos: %s", strerror(errno));
+	mkdir("/run/nos-users", 0755); /* nos-wd chowns it to the configd role (needs only the directory to exist: /run is ours) */
+	mkdir("/run/nscd", 0755);
+	if (chown("/run/nscd", NSCD_UID, NSCD_UID))
+		say("chown /run/nscd: %s", strerror(errno));
 #endif
 	mkdir("/etc/ssh", 0755);
 	reboot(LINUX_REBOOT_CMD_CAD_OFF); /* ctrl-alt-del becomes SIGINT */
