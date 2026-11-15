@@ -20,10 +20,11 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 | Init, OpenSSH, serial login | Done, booted and tested under QEMU/OVMF |
 | Disk image: GPT, dm-verity read-only root, persistent data, no initramfs | Done ([docs/disk.md](docs/disk.md)) |
 | Per-binary signatures: IMA appraisal, `security.ima` on every executable and library, unsigned code refused (`EACCES`) | Done (`boot-test` checks it) |
-| Signed boot chain: GRUB enforces a per-creds key on the kernel and `cmdline.cfg` (which holds the root hash) | Done; Secure Boot (signed `grubx64.efi`) not yet |
+| Signed boot chain: GRUB enforces a per-creds key on the kernel and `cmdline.cfg` (which holds the root hash) | Done |
+| Secure Boot: signed `grubx64.efi` and kernel, key enrolled in OVMF for the test | Done (`boot-test` refuses an unsigned bootloader); enrolling on real hardware is manual |
 | Rust 1.99.0 (rustc, cargo; musl-hosted) in the build image, bootstrapped from source via mrustc | Done (`nos-build rust`, docs/rust.md); not in the runtime image |
 | NOS itself running on the image | **Not yet** (NOS is built for glibc today; needs a musl build) |
-| Secure Boot, upstream signature checks | Not yet (see [Roadmap](#roadmap)) |
+| Upstream signature checks | Not yet (see [Roadmap](#roadmap)) |
 
 ## How it fits together
 
@@ -87,8 +88,8 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 | Toolchain tar | `4eba90b0` | hardened defaults + plugin-capable dynamic gcc; bookworm vs trixie identical (`nos-build repro`). Was `f9c72945` |
 | Buildenv (pass B) tar | `864f9240` | two independent full `nos-build all` identical (was `9e528f13`) |
 | Rust `rust.tar` (1.99.0, musl host) | `94e193f9` | final step rebuilt on the new toolchain (the intermediate glibc steps are unchanged); chain across bootstraps not rechecked. Was `9d6e88a9` | whole chain (mrustc to 1.99.0) on bookworm and on trixie bootstraps: identical |
-| Disk image `out/disk/nos.img` (`--nos`) | `25369bf8` | two builds identical (root hash `11a06fe3`; needs `SOURCE_DATE_EPOCH` for mtools/mkfs.fat dir timestamps). With the same `<creds>/local/sign` keys; the IMA and gpg signatures are deterministic |
-| `bzImage` / `grubx64.efi` | `49935ede` / `405fa7fc` | IMA appraisal, no initramfs support; `grubx64.efi` embeds the boot signing public key. Rebuilt twice with the same keys: identical. `bzImage` depends on the RANDSTRUCT seed (`image/local/randstruct.seed`) and `grubx64.efi` on the signing key (`image/local/sign/`), both generated on first build and secret: comparable only between builds sharing them |
+| Disk image `out/disk/nos.img` (`--nos`) | `b04654f6` | two builds identical (root hash `11a06fe3`; needs `SOURCE_DATE_EPOCH` for mtools/mkfs.fat dir timestamps and a fixed signing time for sbsign). With the same `<creds>/local/sign` keys; the IMA and gpg signatures are deterministic |
+| `bzImage` / `grubx64.efi` | `49935ede` / `0d83722a` | IMA appraisal, no initramfs support; `grubx64.efi` embeds the boot signing public key. Rebuilt twice with the same keys: identical. `bzImage` depends on the RANDSTRUCT seed (`image/local/randstruct.seed`) and `grubx64.efi` on the signing key (`image/local/sign/`), both generated on first build and secret: comparable only between builds sharing them |
 
 Hashes are of the uncompressed tar/cpio because zstd output differs between zstd versions.
 
@@ -120,7 +121,7 @@ docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 - Build NOS for musl (it is glibc/dynamic today) and run `nos-watchdogd` under this init: `/run/nos`, `/var/lib/nos`, a `nos` user, file capabilities.
 - Make `nos` the login program on ssh too (serial is done in NOS images); remove bash from the shipped image.
 - Verify upstream signatures for every SBOM component ([#1](https://github.com/nos-n2o/nos-os/issues/1)).
-- Secure Boot: sign `grubx64.efi` (today the ESP binary itself is not authenticated; GRUB authenticates what it loads). Installer for the disk image.
+- Installer for the disk image and Secure Boot key enrollment on real hardware (sb.crt as db; today manual).
 - Real NIC drivers per target hardware.
 - Pin the trixie base image by digest if `nos-build repro` becomes CI.
 

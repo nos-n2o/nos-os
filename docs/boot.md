@@ -26,5 +26,5 @@
 - `nos-build boot-test` builds the disk image with throwaway credentials and boots it under OVMF in QEMU (see `docs/disk.md`): GRUB signature check, kernel, init, serial login, ssh, persistence, tamper refusal.
 
 ## Not done yet
-- No installable disk image or ESP layout (the test builds a throwaway one), no Secure Boot signing, no persistence.
+- No installer for the disk image; Secure Boot keys are enrolled only in the QEMU test.
 - Hashes of the GRUB tarball are trust-on-first-use (issue #1).
