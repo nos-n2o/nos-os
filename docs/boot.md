@@ -4,7 +4,7 @@
 
 ## GRUB
 - GRUB 2.12 for `x86_64-efi` only (`sbom/boot.cdx.json`), built by `nos-build grub`. One self-contained `grubx64.efi`: `grub-mkimage` with an explicit module list (`part_gpt fat normal linux boot configfile echo test search search_fs_file serial terminal memdisk tar`) and `boot/grub.cfg` embedded in a memdisk. No `/boot/grub` module directory ships.
-- `boot/grub.cfg`: serial console, no timeout, finds `/bzImage` on the ESP, boots it with `console=ttyS0,115200n8 panic=-1` plus `$extra` from an optional `/cmdline.cfg` on the ESP (used by the boot test for `nos.ip=`), and loads `/initramfs.cpio.zst`.
+- `boot/grub.cfg`: serial console, no timeout, finds `/bzImage` on the ESP, boots it with `console=ttyS0,115200n8 panic=-1` plus `$extra` from an optional `/cmdline.cfg` on the ESP (used by the boot test for `nos.ip=`). It sets `check_signatures=enforce`: `cmdline.cfg` and `bzImage` need a detached `.sig` from the key embedded in `grubx64.efi` (`--pubkey`; modules `pgp gcry_rsa gcry_sha256`). The key is RSA-3072 made by the host's gpg on first use under `<creds>/local/sign/` (gitignored; keep it out of images and git), signing time fixed so signatures reproduce. Ceiling: without Secure Boot the ESP's `grubx64.efi` is itself unauthenticated, and a serial-console user at the GRUB prompt could unset enforcement.
 - The memdisk tar is built with fixed metadata (grub-mkstandalone would use current mtimes).
 - Build notes: `configure` demands Python but only `gentpl.py` uses it, so `PYTHON=true` (a makefile regeneration would fail loudly); `grub-core/extra_deps.lst` (normally written by upstream autogen) is created by hand; build-time helpers need `BUILD_LDFLAGS=--static`.
 
@@ -23,7 +23,7 @@
 - All five were rebuilt and matched. Cross-chain (bookworm vs trixie) equality was checked for the initramfs on this config, and for the kernel and GRUB on the config before the userspace options were added; the toolchain and buildenv inputs are identical across chains, so the same result is expected.
 
 ## Booted
-- `nos-build boot-test` boots these artifacts with the initramfs under OVMF in QEMU (see `docs/rootfs.md`): GRUB, kernel, init, serial login, ssh.
+- `nos-build boot-test` builds the disk image with throwaway credentials and boots it under OVMF in QEMU (see `docs/disk.md`): GRUB signature check, kernel, init, serial login, ssh, persistence, tamper refusal.
 
 ## Not done yet
 - No installable disk image or ESP layout (the test builds a throwaway one), no Secure Boot signing, no persistence.

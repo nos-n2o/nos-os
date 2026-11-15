@@ -6,7 +6,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
-#include <linux/capability.h>
 #include <linux/reboot.h>
 #include <net/if.h>
 #include <signal.h>
@@ -20,10 +19,6 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
-#include <sys/xattr.h>
-#ifndef XATTR_NAME_CAPS
-#define XATTR_NAME_CAPS "security.capability"
-#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -47,7 +42,7 @@ struct svc {
 static struct svc svcs[] = {
 	{ .oneshot = 1, .unless = "/var/lib/nos/ssh/ssh_host_ed25519_key", .argv = { "/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-f", "/var/lib/nos/ssh/ssh_host_ed25519_key", "-N", "" } }, /* the host key is generated once, on the data partition */
 	{ .argv = { "/usr/sbin/sshd", "-D", "-e" } },
-#ifdef NOS /* built with -DNOS when the image carries the NOS daemons (nos-build initramfs --nos) */
+#ifdef NOS /* built with -DNOS when the image carries the NOS daemons (nos-build disk --nos) */
 	{ .uid = NOS_UID, .gid = NOS_UID, .argv = { "/usr/local/bin/nos-watchdogd" } }, /* supervises configd, ribd, bgpd, ...; sockets in /run/nos */
 #endif
 #ifdef NOS /* nos authenticates itself (watchdog, argon2id); unprivileged, the tty is opened before the drop */
@@ -57,25 +52,6 @@ static struct svc svcs[] = {
 #endif
 };
 #define NSVC (sizeof svcs / sizeof *svcs)
-
-#ifdef NOS
-/* File capabilities for the NOS daemons (what the NOS Dockerfile's setcap lines grant): an exec by the non-root watchdog gives each
- * child exactly these and nothing else. A cpio cannot carry xattrs, so init sets them on the tmpfs rootfs before starting anything. */
-static const struct { const char *path; unsigned caps; } filecaps[] = {
-#define NET_BIND (1u << CAP_NET_BIND_SERVICE)
-#define NET_ADMIN_ (1u << CAP_NET_ADMIN)
-#define NET_RAW_ (1u << CAP_NET_RAW)
-	{ "/usr/local/bin/nos-ribd", NET_ADMIN_ | NET_RAW_ },
-	{ "/usr/local/bin/nos-interfaced", NET_ADMIN_ | NET_RAW_ },
-	{ "/usr/local/bin/nos-bgpd", NET_RAW_ | NET_BIND },
-	{ "/usr/local/bin/nos-ospfd", NET_RAW_ },
-	{ "/usr/local/bin/nos-ospfv3d", NET_RAW_ },
-	{ "/usr/local/bin/nos-lacpd", NET_RAW_ },
-	{ "/usr/local/bin/nos-lldpd", NET_RAW_ },
-	{ "/usr/local/bin/nos-fdbd", NET_ADMIN_ },
-	{ "/usr/local/bin/nos-restd", NET_RAW_ },
-};
-#endif
 
 static char *envp[] = { "HOME=/root", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "TERM=vt100",
 #ifdef NOS
@@ -153,7 +129,7 @@ static void net_from_cmdline(void)
 	say("%s %s/%s", ifname, ip, slash + 1);
 }
 
-/* The persistent partition (GPT name "nos-data", ext4) goes on /var/lib/nos, never executable. Absent (initramfs boot): /var/lib/nos stays on the rootfs. */
+/* The persistent partition (GPT name "nos-data", ext4) goes on /var/lib/nos, never executable. */
 static void mount_data(void)
 {
 	DIR *d = opendir("/sys/class/block");
@@ -253,12 +229,6 @@ int main(void)
 	mkdir("/run/nos", 0755);
 	if (chown("/run/nos", NOS_UID, NOS_UID))
 		say("chown /run/nos: %s", strerror(errno));
-	for (size_t i = 0; i < sizeof filecaps / sizeof *filecaps; i++) {
-		struct vfs_cap_data d = { .magic_etc = VFS_CAP_REVISION_2 | VFS_CAP_FLAGS_EFFECTIVE };
-		d.data[0].permitted = filecaps[i].caps; /* inheritable stays 0 */
-		if (setxattr(filecaps[i].path, XATTR_NAME_CAPS, &d, sizeof d, 0) && errno != ENOENT && errno != EROFS) /* EROFS: the disk image carries them */
-			say("setcap %s: %s", filecaps[i].path, strerror(errno));
-	}
 #endif
 	mkdir("/etc/ssh", 0755);
 	reboot(LINUX_REBOOT_CMD_CAD_OFF); /* ctrl-alt-del becomes SIGINT */

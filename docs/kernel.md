@@ -3,7 +3,7 @@
 Linux 6.12.116 (pinned in `sbom/toolchain.cdx.json`, the single place for the kernel version), built offline in `nos-os-buildenv` by `nos-build kernel` (`src/boot.rs`): `make tinyconfig`, then `kernel/fragments/*.config`, then `olddefconfig`, then an audit, then `bzImage` (EFI stub, boots directly).
 
 ## Config
-- `kernel/fragments/base.config`: x86_64, ACPI/PCI, EFI stub, initramfs, serial console, proc/sys/devtmpfs/tmpfs, virtio net/blk, `UNIX98_PTYS` (ssh), `HW_RANDOM_VIRTIO` (entropy at boot). tinyconfig's size-first defaults that fight us are reverted here (`SHMEM`, `SLUB_TINY` off, `LEGACY_PTYS` off).
+- `kernel/fragments/base.config`: x86_64, ACPI/PCI, EFI stub, serial console, proc/sys/devtmpfs/tmpfs, virtio net/blk, `UNIX98_PTYS` (ssh), `HW_RANDOM_VIRTIO` (entropy at boot). tinyconfig's size-first defaults that fight us are reverted here (`SHMEM`, `SLUB_TINY` off, `LEGACY_PTYS` off).
 - `kernel/fragments/net.config`: what NOS needs, mapped from a read-only scan of the NOS repo (it names no `CONFIG_*`, so this is a mapping, not a quote):
 
   | NOS feature | Kconfig | Evidence (NOS repo) |

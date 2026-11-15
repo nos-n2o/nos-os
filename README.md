@@ -17,10 +17,12 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 | Kernel build environment (`FROM scratch` image) | Done, reproducible; builds the kernel's host tools offline |
 | Linux 6.12 kernel (`bzImage`, EFI stub) | Done: tinyconfig + NOS needs, hardened, no modules |
 | GRUB 2.12 (x86_64-efi) | Done: one self-contained `grubx64.efi` |
-| Init, OpenSSH, serial login (initramfs) | Done, booted and tested under QEMU/OVMF |
+| Init, OpenSSH, serial login | Done, booted and tested under QEMU/OVMF |
+| Disk image: GPT, dm-verity read-only root, persistent data, no initramfs | Done ([docs/disk.md](docs/disk.md)) |
+| Signed boot chain: GRUB enforces a per-creds key on the kernel and `cmdline.cfg` (which holds the root hash) | Done; Secure Boot (signed `grubx64.efi`) not yet |
 | Rust 1.99.0 (rustc, cargo; musl-hosted) in the build image, bootstrapped from source via mrustc | Done (`nos-build rust`, docs/rust.md); not in the runtime image |
 | NOS itself running on the image | **Not yet** (NOS is built for glibc today; needs a musl build) |
-| Persistence, installable disk image, Secure Boot, signature checks | Not yet (see [Roadmap](#roadmap)) |
+| Secure Boot, upstream signature checks | Not yet (see [Roadmap](#roadmap)) |
 
 ## How it fits together
 
@@ -29,7 +31,8 @@ sbom/*.cdx.json  ->  nos-build toolchain      musl GCC + binutils, built twice s
                  ->  nos-build buildenv       kernel build deps (bash, make, perl, openssl, libelf, ...)  pass A, in Debian
                  ->  nos-build buildenv-b     same deps rebuilt inside a FROM scratch image               pass B (shipped)
                  ->  nos-build image          nos-os-buildenv: toolchain + pass B, nothing else
-                 ->  nos-build boot           kernel + GRUB + initramfs (init, sshd, bash), offline in that image
+                 ->  nos-build boot           kernel + GRUB (signing key embedded), offline in that image
+                 ->  nos-build disk           GPT image: signed ESP, dm-verity ext4 root (init, sshd, bash, NOS), persistent data
                  ->  nos-build boot-test      boots them under QEMU/OVMF on the host and logs in
 ```
 
@@ -59,9 +62,9 @@ nos-build                                  # all commands
 
 Output is terse: one line per component (`[3/21] bash 5.2.32 ... ok 42s`); the full build log is in `out/nos-build-<stage>.log` and is shown on failure. `-v` streams it instead.
 
-`out/boot/` then holds `bzImage`, `grubx64.efi`, `initramfs.cpio.zst`, `config`, `System.map`.
+`out/boot/` then holds `bzImage`, `grubx64.efi`, `config`, `System.map`; `out/disk/nos.img` is the bootable disk.
 
-To be able to log in over ssh, add public keys to `image/authorized_keys` and optionally a password hash (`mkpasswd -m sha-512`) in the gitignored `image/local/root.hash`, then `nos-build initramfs`. The default image has root locked and no keys: no remote login. Credentials are build inputs and never committed.
+To be able to log in over ssh, add public keys to `image/authorized_keys` and optionally a password hash (`mkpasswd -m sha-512`) in the gitignored `image/local/root.hash`, then `nos-build disk`. The default image has root locked and no keys: no remote login. Credentials are build inputs and never committed.
 
 ## What is in the image
 
@@ -72,7 +75,7 @@ To be able to log in over ssh, add public keys to `image/authorized_keys` and op
 - **Serial console**: GRUB, kernel and a login program on `ttyS0` (115200 8N1).
 
 ### Bring-up shortcuts (temporary, by design)
-- In the default image the serial console gives an **unauthenticated bash**, and ssh allows root with key or password. In a NOS image (`-DNOS`, `initramfs --nos`) the serial console runs `nos` itself as uid 100 (it authenticates through the watchdog, argon2id; first boot seeds `admin`/`admin`: change it). ssh is still the root bring-up one: next is `AuthenticationMethods none` + `ForceCommand nos`, then dropping bash.
+- In the default image the serial console gives an **unauthenticated bash**, and ssh allows root with key or password. In a NOS image (`-DNOS`, `disk --nos`) the serial console runs `nos` itself as uid 100 (it authenticates through the watchdog, argon2id; first boot seeds `admin`/`admin`: change it). ssh is still the root bring-up one: next is `AuthenticationMethods none` + `ForceCommand nos`, then dropping bash.
 
 ## Reproducibility
 
@@ -82,9 +85,8 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 |---|---|---|
 | Toolchain tar | `4eba90b0` | hardened defaults + plugin-capable dynamic gcc; bookworm vs trixie identical (`nos-build repro`). Was `f9c72945` |
 | Buildenv (pass B) tar | `864f9240` | two independent full `nos-build all` identical (was `9e528f13`) |
-| `initramfs.cpio` | `68f289ac` | two independent full `all` identical (was `1d4e091c`) |
 | Rust `rust.tar` (1.99.0, musl host) | `94e193f9` | final step rebuilt on the new toolchain (the intermediate glibc steps are unchanged); chain across bootstraps not rechecked. Was `9d6e88a9` | whole chain (mrustc to 1.99.0) on bookworm and on trixie bootstraps: identical |
-| `bzImage` / `grubx64.efi` | `ad2e86f9` / `f0d9e6eb` | two independent full builds identical. The `bzImage` hash depends on the RANDSTRUCT seed (`image/local/randstruct.seed`, generated on first build, secret): it is only comparable between builds sharing that seed |
+| `bzImage` / `grubx64.efi` | `3cad4650` / `405fa7fc` | no initramfs support in the kernel; `grubx64.efi` embeds the boot signing public key. Earlier builds were identical twice; not rechecked since. `bzImage` depends on the RANDSTRUCT seed (`image/local/randstruct.seed`) and `grubx64.efi` on the signing key (`image/local/sign/`), both generated on first build and secret: comparable only between builds sharing them |
 
 Hashes are of the uncompressed tar/cpio because zstd output differs between zstd versions.
 
@@ -94,7 +96,7 @@ Things that broke reproducibility on the way, now fixed (worth knowing if you ad
 
 - **Hashes are trust-on-first-use**: they were computed from our own downloads, not checked against upstream signatures (only the kernel was compared with kernel.org's list). Tracked in [issue #1](https://github.com/nos-n2o/nos-os/issues/1).
 - Upstream releases are tracked by Renovate (PRs, never auto-merged): [docs/sbom-updates.md](docs/sbom-updates.md).
-- Shipped binaries are musl: `init` is static; bash, sshd and ssh-keygen are dynamic against the three shared objects in the initramfs `/lib`. Nothing from the Debian bootstrap is in the result.
+- Shipped binaries are musl: `init` is static; bash, sshd and ssh-keygen are dynamic against the three shared objects in the rootfs `/lib`. Nothing from the Debian bootstrap is in the result.
 - Default image: no remote login possible until you provide credentials.
 
 ## Repository layout
@@ -116,7 +118,7 @@ docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 - Build NOS for musl (it is glibc/dynamic today) and run `nos-watchdogd` under this init: `/run/nos`, `/var/lib/nos`, a `nos` user, file capabilities.
 - Make `nos` the login program on ssh too (serial is done in NOS images); remove bash from the shipped image.
 - Verify upstream signatures for every SBOM component ([#1](https://github.com/nos-n2o/nos-os/issues/1)).
-- Persistence (config, logs, ssh host key), an installable disk image / ESP layout, Secure Boot signing.
+- Secure Boot: sign `grubx64.efi` (today the ESP binary itself is not authenticated; GRUB authenticates what it loads). Installer for the disk image.
 - Real NIC drivers per target hardware.
 - Pin the trixie base image by digest if `nos-build repro` becomes CI.
 

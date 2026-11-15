@@ -1,6 +1,7 @@
 //! `nos-build disk`: the installable GPT disk image. Partitions: ESP (GRUB + kernel), a read-only ext4 root covered by a dm-verity hash tree
 //! (root hash on the kernel command line: the kernel mounts it itself, no initramfs), and a persistent ext4 data partition (/var/lib/nos,
-//! mounted noexec). Everything in the root is therefore as signed as the boot chain that carries the root hash.
+//! mounted noexec). GRUB only loads the kernel and cmdline.cfg (which carries the root hash) if they are signed with the embedded key,
+//! so every executable and library in the root is covered by that one signature.
 use crate::{boot, sbom::Res, ui};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write, os::unix::fs::FileExt, path::Path, process::Command};
@@ -16,7 +17,7 @@ const ESP_MB: u64 = 64;
 const DATA_MB: u64 = 64;
 const MB: u64 = 1 << 20;
 
-/// File capabilities carried by the ext4 root (what the NOS Dockerfile's setcap lines grant); same table as init/init.c's legacy loop.
+/// File capabilities carried by the ext4 root (what the NOS Dockerfile's setcap lines grant); what the NOS Dockerfile's setcap lines grant.
 const NET_BIND: u32 = 1 << 10;
 const NET_ADMIN: u32 = 1 << 12;
 const NET_RAW: u32 = 1 << 13;
@@ -55,7 +56,8 @@ fn run(c: &mut Command) -> Res<()> {
 }
 
 /// out: where the kernel and GRUB are (<out>/boot) and the image goes (<out>/disk/nos.img).
-pub fn build(out: &str, creds: &str, nos: Option<&str>) -> Res<()> {
+/// `keys`: the creds dir whose local/sign key GRUB was built with (nos-build boot); `creds`: ssh keys and root hash for the rootfs.
+pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     let boot_dir = Path::new(out).join("boot");
     for f in ["bzImage", "grubx64.efi"] {
         if !boot_dir.join(f).exists() {
@@ -64,7 +66,7 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>) -> Res<()> {
     }
     let dir = Path::new(out).join("disk");
     fs::create_dir_all(&dir)?;
-    let (s, epoch, l) = boot::stage(&dir.to_string_lossy(), creds, nos, true)?;
+    let (s, epoch, l) = boot::stage(&dir.to_string_lossy(), creds, nos)?;
 
     ui::begin("disk: root tree");
     let root = "/build/root";
@@ -134,7 +136,11 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>) -> Res<()> {
         fs::copy(from, stage.join(to))?;
     }
     fs::write(stage.join("cmdline.cfg"), &cmdline)?;
-    for f in ["bzImage", "BOOTX64.EFI", "cmdline.cfg"] {
+    let key = crate::sign::key(keys)?;
+    for f in ["bzImage", "cmdline.cfg"] {
+        crate::sign::sign(&key, &stage.join(f))?; // GRUB enforces these (boot/grub.cfg); the root hash is only as trusted as cmdline.cfg
+    }
+    for f in ["bzImage", "bzImage.sig", "BOOTX64.EFI", "cmdline.cfg", "cmdline.cfg.sig"] {
         fs::File::options().write(true).open(stage.join(f))?.set_modified(t)?; // FAT timestamps from the files
     }
     let _ = fs::remove_file(&esp);
@@ -143,7 +149,7 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>) -> Res<()> {
     let p = |x: &Path| x.to_string_lossy().into_owned();
     run(Command::new("mmd").args(["-i", &p(&esp), "::/EFI", "::/EFI/BOOT"]))?;
     run(Command::new("mcopy").args(["-m", "-i", &p(&esp)]).arg(stage.join("BOOTX64.EFI")).arg("::/EFI/BOOT/BOOTX64.EFI"))?;
-    run(Command::new("mcopy").args(["-m", "-i", &p(&esp)]).arg(stage.join("bzImage")).arg(stage.join("cmdline.cfg")).arg("::/"))?;
+    run(Command::new("mcopy").args(["-m", "-i", &p(&esp)]).args(["bzImage", "bzImage.sig", "cmdline.cfg", "cmdline.cfg.sig"].map(|f| stage.join(f))).arg("::/"))?;
 
     // layout in 512-byte sectors, 1 MiB aligned
     let sec = |bytes: u64| bytes.div_ceil(MB) * MB / 512;

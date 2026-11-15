@@ -1,6 +1,6 @@
 # Init (`init/init.c`)
 
-PID 1 in about 190 lines of C, built static with the toolchain (`nos-build initramfs`). Everything it does is visible in the source; there is no config file.
+PID 1 in about 190 lines of C, built static with the toolchain (`nos-build disk`). Everything it does is visible in the source; there is no config file.
 
 ## What it does
 - Mounts `/proc /sys /dev` (devtmpfs) `/dev/pts /run /tmp`; brings `lo` up.

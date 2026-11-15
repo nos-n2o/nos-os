@@ -1,4 +1,4 @@
-//! Kernel, GRUB, OpenSSH and initramfs, built offline in the shipped image (nos-os-buildenv). Was build/{kernel,grub,openssh,initramfs,
+//! Kernel, GRUB, OpenSSH and the rootfs content, built offline in the shipped image (nos-os-buildenv). Was build/{kernel,grub,openssh,
 //! kernel-smoke}.sh. The repo is mounted read-only at /src as *input*; results are read back by the host (nothing is written by the container
 //! onto the host, so outputs are host-owned).
 use crate::{docker::Session, sbom::{self, Res}};
@@ -105,11 +105,13 @@ pub fn kernel(out: &str, creds: &str) -> Res<()> {
     Ok(())
 }
 
-pub fn grub(out: &str) -> Res<()> {
+pub fn grub(out: &str, creds: &str) -> Res<()> {
     crate::fetch::fetch("sbom/boot.cdx.json", "cache")?;
         let tarball = sbom::tarball("sbom/boot.cdx.json", "grub")?;
     fs::create_dir_all(out)?;
-    let mut s = session()?;
+    let key = crate::sign::key(creds)?; // the public key is embedded: GRUB refuses anything not signed by it
+    let keydir = key.to_string_lossy().into_owned();
+    let mut s = Session::start(IMAGE, &[(".", "/src", true), ("cache", "/cache", true), (keydir.as_str(), "/sign", true)])?;
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
     s.env("CFLAGS", "-O2 -ffile-prefix-map=/build=."); // host tools (grub-mkimage) static, like everything else
     s.env("LDFLAGS", "--static");
@@ -137,8 +139,8 @@ pub fn grub(out: &str) -> Res<()> {
     s.run(&["tar", "--sort=name", &format!("--mtime=@{epoch}"), "--owner=0", "--group=0", "--numeric-owner", "-cf", "/tmp/memdisk.tar", "-C", "/tmp/md", "boot"])?;
     crate::ui::begin("grub: mkimage");
     s.run(&["/tmp/gr/opt/grub/bin/grub-mkimage", "-O", "x86_64-efi", "-d", "/tmp/gr/opt/grub/lib/grub/x86_64-efi", "-p", "(memdisk)/boot/grub",
-        "-m", "/tmp/memdisk.tar", "-o", "/tmp/grubx64.efi",
-        "part_gpt", "fat", "normal", "linux", "boot", "configfile", "echo", "test", "search", "search_fs_file", "serial", "terminal", "memdisk", "tar"])?;
+        "-m", "/tmp/memdisk.tar", "--pubkey", "/sign/pub.gpg", "-o", "/tmp/grubx64.efi",
+        "part_gpt", "fat", "normal", "linux", "boot", "configfile", "echo", "test", "search", "search_fs_file", "serial", "terminal", "memdisk", "tar", "halt", "pgp", "gcry_rsa", "gcry_sha256"])?;
     let o = Path::new(out);
     s.fetch_file("/tmp/grubx64.efi", &o.join("grubx64.efi"))?;
     println!("{}", sha_line(&o.join("grubx64.efi"))?);
@@ -158,7 +160,7 @@ fn openssh(s: &mut Session, dest: &str) -> Res<()> {
     s.env("CFLAGS", "-O2 -ffile-prefix-map=/build=.");
     s.env("CPPFLAGS", &format!("-I{BUILDENV}/include"));
     s.env("LD_LIBRARY_PATH", &format!("{BUILDENV}/lib")); // configure's test programs run before anything is installed
-    s.env("LDFLAGS", &format!("-L{BUILDENV}/lib")); // dynamic: libcrypto and libz are shared objects in the initramfs /lib
+    s.env("LDFLAGS", &format!("-L{BUILDENV}/lib")); // dynamic: libcrypto and libz are shared objects in the rootfs /lib
     s.run_quiet(&["./configure", "--prefix=/usr", "--without-rpath", "--sysconfdir=/etc/ssh", "--libexecdir=/usr/libexec", "--with-privsep-path=/var/empty",
         "--without-pam", "--without-selinux", "--disable-strip", "--disable-security-key",
         "--disable-utmp", "--disable-utmpx", "--disable-wtmp", "--disable-wtmpx", "--disable-lastlog", "--disable-pututline", "--disable-pututxline",
@@ -173,14 +175,12 @@ fn openssh(s: &mut Session, dest: &str) -> Res<()> {
     Ok(())
 }
 
-/// The rootfs content as a gen_init_cpio-style list (also the source of the disk image's root tree). `disk`: init at /sbin/init, no device nodes.
-/// Deterministic initramfs (the kernel's gen_init_cpio, fixed mtime). Credentials are build inputs, never in git:
+/// The rootfs content as a list of dir/file/slink lines (the source of the disk image's root tree; devtmpfs provides the device nodes). Credentials are build inputs, never in git:
 /// <creds>/authorized_keys (public keys) and optional <creds>/root.hash (sha512-crypt). Default is image/ (empty keys, root locked).
 /// `nos`: a `nos-build nos --dynamic` release dir; its daemons and exactly the shared objects they need go into the image, and init gets -DNOS.
-pub fn stage(out: &str, creds: &str, nos: Option<&str>, disk: bool) -> Res<(Session, String, Vec<String>)> {
+pub fn stage(out: &str, creds: &str, nos: Option<&str>) -> Res<(Session, String, Vec<String>)> {
     crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
     crate::fetch::fetch("sbom/rootfs.cdx.json", "cache")?;
-        let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
     fs::create_dir_all(out)?;
     let nos_host = nos.map(|d| fs::canonicalize(d).map(|p| p.to_string_lossy().into_owned())).transpose().map_err(|e| format!("NOS build dir (run nos-build nos --dynamic): {e}"))?;
     let mut mounts = vec![(".", "/src", true), ("cache", "/cache", true)];
@@ -190,7 +190,7 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, disk: bool) -> Res<(Sess
     let mut s = Session::start(IMAGE, &mounts)?;
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
     let w = "/build/rootfs";
-    crate::ui::begin("initramfs: init, gen_init_cpio");
+    crate::ui::begin("rootfs: init");
     s.run(&["rm", "-rf", w])?;
     s.run(&["mkdir", "-p", w])?;
 
@@ -202,10 +202,6 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, disk: bool) -> Res<(Sess
     cc.extend(["-o", init_out.as_str(), "/src/init/init.c"]);
     s.run(&cc)?;
     s.run(&["strip", "--strip-unneeded", &format!("{w}/init")])?;
-    // one file from the pinned kernel source
-    s.run(&["tar", "-xf", &format!("/cache/{tarball}"), "-C", w, "--wildcards", "*/usr/gen_init_cpio.c", "--strip-components=2"])?;
-    s.run(&["gcc", "-O2", "-static", "-o", &format!("{w}/gic"), &format!("{w}/gen_init_cpio.c")])?;
-
     let mut roothash = String::new();
     for f in ["image/local/root.hash".to_string(), format!("{creds}/root.hash")] {
         if let Ok(h) = fs::read_to_string(&f) {
@@ -215,26 +211,18 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, disk: bool) -> Res<(Sess
     let roothash = if roothash.is_empty() { "!" } else { &roothash };
     s.write_file(&format!("{w}/shadow"), &format!("root:{roothash}:20000:0:99999:7:::\nsshd:!:20000:0:99999:7:::\n"), "600")?;
     s.write_file(&format!("{w}/authorized_keys"), &fs::read_to_string(format!("{creds}/authorized_keys"))?, "600")?;
-    crate::ui::begin("initramfs: openssh");
+    crate::ui::begin("rootfs: openssh");
     openssh(&mut s, &format!("{w}/ssh"))?;
 
     let mut l = vec![
         "dir /dev 0755 0 0".to_string(),
     ];
-    if !disk {
-        l.push("nod /dev/console 0600 0 0 c 5 1".into()); // the kernel needs it to give init stdio
-        l.push("nod /dev/null 0666 0 0 c 1 3".into());
-    }
     for d in ["proc", "sys", "run", "bin", "etc", "etc/ssh", "usr", "usr/bin", "usr/sbin", "usr/libexec", "var", "var/empty", "var/lib"] {
         l.push(format!("dir /{d} 0755 0 0"));
     }
     l.extend(["dir /lib 0755 0 0", "dir /tmp 1777 0 0", "dir /root 0700 0 0", "dir /root/.ssh 0700 0 0", "slink /var/run /run 0777 0 0"].map(String::from));
-    if disk {
-        l.push("dir /sbin 0755 0 0".into());
-        l.push(format!("file /sbin/init {w}/init 0755 0 0"));
-    } else {
-        l.push(format!("file /init {w}/init 0755 0 0"));
-    }
+    l.push("dir /sbin 0755 0 0".into());
+    l.push(format!("file /sbin/init {w}/init 0755 0 0"));
     // shared objects: musl's loader (which is also libc), libcrypto and libz
     l.push("file /lib/ld-musl-x86_64.so.1 /opt/nos-toolchain/x86_64-nos-linux-musl/usr/lib/libc.so 0755 0 0".into());
     l.push(format!("file /lib/libcrypto.so.3 {BUILDENV}/lib/libcrypto.so.3 0755 0 0"));
@@ -267,23 +255,6 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, disk: bool) -> Res<(Sess
         }
     }
     Ok((s, epoch, l))
-}
-
-/// Deterministic initramfs (the kernel's gen_init_cpio, fixed mtime). See `stage` for the content.
-pub fn initramfs(out: &str, creds: &str, nos: Option<&str>) -> Res<()> {
-    let (s, epoch, l) = stage(out, creds, nos, false)?;
-    let w = "/build/rootfs";
-    s.write_file(&format!("{w}/list"), &(l.join("\n") + "\n"), "644")?;
-
-    // The hash recorded is of the UNcompressed cpio: zstd output varies by version.
-    let o = Path::new(out);
-    crate::ui::begin("initramfs: pack");
-    let sum = s.stream_hashed_zst(&[&format!("{w}/gic"), "-t", &epoch, &format!("{w}/list")], &o.join("initramfs.cpio.zst"))?;
-    let line = format!("{sum}  initramfs.cpio\n");
-    fs::write(o.join("initramfs.cpio.sha256"), &line)?;
-    crate::ui::end();
-    print!("{line}");
-    Ok(())
 }
 
 /// Kernel host tools (kconfig, objtool, sign-file) build inside the shipped image, offline: proves flex, bison, bc, perl, openssl, libelf

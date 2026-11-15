@@ -1,6 +1,7 @@
 //! nos-build: host-side build driver. Orchestrates from outside the containers; nothing of it goes into an image.
 mod boot;
 mod disk;
+mod sign;
 mod nos;
 mod bootest;
 mod buildenv;
@@ -23,10 +24,10 @@ const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the r
   buildenv    [--out D] [--only \"a b\"]         pass A, in the Debian builder (builds the builder first)
   buildenv-b  [--out D] [--bout D]             pass B, in a FROM scratch image
   image       [--out D] [--bout D]             the shipped nos-os-buildenv image
-  kernel | grub | initramfs [--out D] [--creds C] [--nos]   offline in nos-os-buildenv, into <out>/boot
-  boot        [--out D] [--creds C]            kernel + grub + initramfs + SHA256SUMS
-  disk        [--out D] [--creds C] [--nos]   GPT disk image: ESP, dm-verity ext4 root, persistent ext4 data (needs boot first)
-  boot-test   [--out D] [--nos] [--disk]                        QEMU/OVMF boot and login test (needs host qemu, OVMF, mtools, ...)
+  kernel | grub [--out D] [--creds C]            offline in nos-os-buildenv, into <out>/boot (grub embeds the boot signing key)
+  boot        [--out D] [--creds C]            kernel + grub + SHA256SUMS
+  disk        [--out D] [--creds C] [--nos]   GPT disk image: signed ESP, dm-verity ext4 root, persistent ext4 data (needs boot first)
+  boot-test   [--out D] [--creds C] [--nos]                      QEMU/OVMF boot, login, persistence, tamper tests on the disk image (needs host qemu, OVMF, mtools, ...)
   rust        [--out D] [--upto V]              Rust compiler chain (in progress: mrustc -> rustc 1.90.0); docs/rust.md
   nos         [--out D] [--src ../nos] [--pkg \"a b\"] [--dynamic]  build the NOS workspace offline with the image's Rust (vendored on the host)
   rust-smoke  [--out D]                        offline aws-lc-rs crate build with the image's rustc (vendored on the host)
@@ -42,7 +43,7 @@ fn opt<'a>(a: &'a [String], k: &str) -> Option<&'a str> {
 
 fn dispatch(a: &[String]) -> Res<()> {
     let out = opt(a, "--out").unwrap_or("out");
-    // --nos: put the NOS daemons (nos-build nos --dynamic) into the initramfs
+    // --nos: put the NOS daemons (nos-build nos --dynamic) into the disk image
     let nos_dir = a.iter().any(|x| x == "--nos").then(|| format!("{out}/nos/target-dyn/release"));
     let bout = opt(a, "--bout").map(String::from).unwrap_or(format!("{out}/passB"));
     let creds = opt(a, "--creds").unwrap_or("image");
@@ -70,11 +71,10 @@ fn dispatch(a: &[String]) -> Res<()> {
         "buildenv-b" => image::buildenv_b(out, &bout),
         "image" => image::image(out, &bout),
         "kernel" => boot::kernel(&boot_dir, creds),
-        "grub" => boot::grub(&boot_dir),
-        "initramfs" => boot::initramfs(&boot_dir, creds, nos_dir.as_deref()),
-        "boot" => image::boot(out, creds, nos_dir.as_deref()),
-        "disk" => disk::build(out, creds, nos_dir.as_deref()),
-        "boot-test" => bootest::run_test(&boot_dir, nos_dir.as_deref(), a.iter().any(|x| x == "--disk")),
+        "grub" => boot::grub(&boot_dir, creds),
+        "boot" => image::boot(out, creds),
+        "disk" => disk::build(out, creds, nos_dir.as_deref(), creds),
+        "boot-test" => bootest::run_test(&boot_dir, nos_dir.as_deref(), creds),
         "kernel-smoke" => boot::smoke(),
         "rust-smoke" => rust::smoke(out),
         "nos" => nos::build(out, opt(a, "--src").unwrap_or("../nos"), &opt(a, "--pkg").map(|v| v.split_whitespace().map(String::from).collect::<Vec<_>>()).unwrap_or_default(), a.iter().any(|x| x == "--dynamic")),

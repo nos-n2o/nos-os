@@ -6,13 +6,13 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 
 - **Safety first, smallest surface.** Every kernel option, package, binary, setuid bit, listening socket and writable path must justify itself. Default is absent.
 - **Reproducible and verifiable.** Same inputs → same image; pin and hash every upstream input.
-- **No shell, no package manager, no compiler in the runtime image** unless an issue explicitly argues for it. Exception, temporary: the bring-up initramfs ships static bash for the serial/ssh login until `nos` is the login program. NOS's runtime image already has no `ip`/`iproute2`.
+- **No shell, no package manager, no compiler in the runtime image** unless an issue explicitly argues for it. Exception, temporary: the bring-up rootfs ships bash for the serial/ssh login until `nos` is the login program. NOS's runtime image already has no `ip`/`iproute2`.
 - Document what the image *removes* as carefully as what it adds (`docs/`).
 - Mark deliberate corner-cuts with `ponytail:` comments naming the ceiling.
 
 ## Layout
 - `sbom/*.cdx.json` are the only lists of what gets built (toolchain, buildenv, boot, rootfs). `src/` (Rust) drives every stage; per-component flags are in `src/recipes.rs`.
-- Chain (all `nos-build <command>`, run from the repo root): `toolchain` -> `buildenv` (pass A) -> `buildenv-b` (pass B, FROM scratch) -> `image` -> `boot` (kernel, grub, initramfs) -> `boot-test` (host: QEMU/OVMF). Details in `docs/toolchain.md`, `docs/buildenv.md`, `docs/kernel.md`, `docs/boot.md`, `docs/init.md`, `docs/rootfs.md`.
+- Chain (all `nos-build <command>`, run from the repo root): `toolchain` -> `buildenv` (pass A) -> `buildenv-b` (pass B, FROM scratch) -> `image` -> `boot` (kernel, grub) -> `disk` (GPT: signed ESP, dm-verity root, data) -> `boot-test` (host: QEMU/OVMF). Details in `docs/toolchain.md`, `docs/buildenv.md`, `docs/kernel.md`, `docs/boot.md`, `docs/init.md`, `docs/rootfs.md`.
 - Credentials (ssh keys, root hash) are build inputs under `image/` / `image/local/` (gitignored), never committed. The bring-up serial shell and root ssh are temporary: `nos` becomes the login program.
 - Each SBOM component has `nos-os:datasource`/`nos-os:package` (or `nos-os:frozen`) properties that Renovate reads (`renovate.json`, `docs/sbom-updates.md`); `nos-build sbom-update` checks locally, `nos-build sbom-bump` rewrites version/URL/hash. New component: add those properties.
 - `nos-build` (this repo's one Rust binary: `src/`, vendored deps in `vendor/`, `cargo build --release`) is the whole build and the only entry point: no Makefile, no bash/shell scripts. It orchestrates from outside the containers (`docker exec` argv, nothing copied in) and is never part of an image. Every stage must keep the artifact hashes (docs/boot.md, README). Output is terse (log in `out/nos-build-*.log`, `-v` streams). Plan: docs/rust.md.
@@ -21,7 +21,8 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 
 ## Status and next steps (keep in sync with README.md)
 - Done and booted under QEMU/OVMF: toolchain, buildenv (pass A/B), kernel, GRUB, init, OpenSSH, serial login. All artifacts reproducible across Debian bookworm/trixie bootstraps.
-- Not done: persistence, installable disk image, Secure Boot, upstream signature checks (issue #1).
+- Also done: disk image (verity root, persistent data, no initramfs) and GRUB signature enforcement (key under `<creds>/local/sign/`, gitignored).
+- Not done: Secure Boot, upstream signature checks (issue #1).
 - `README.md` is the human-readable overview and must be updated whenever a layer, command, hash or decision changes; `docs/*.md` has one page per layer.
 
 ## Agent tooling requirements

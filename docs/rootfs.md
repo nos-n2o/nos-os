@@ -1,10 +1,10 @@
-# Rootfs (initramfs) and ssh
+# Rootfs and ssh
 
-`nos-build initramfs` writes `out/<OUT>/boot/initramfs.cpio.zst` and `initramfs.cpio.sha256` (hash of the uncompressed cpio; zstd output varies by version). GRUB loads it with `initrd`; the kernel unpacks it into RAM. Nothing is persistent yet.
+The rootfs is built by `nos-build disk` (`src/boot.rs` `stage`, `src/disk.rs`) into a read-only ext4 under dm-verity; see `docs/disk.md`. There is no initramfs.
 
 ## Contents
 - `/init`, `/bin/bash` (the buildenv's static bash; `/bin/sh` links to it).
-- `sshd`, `sshd-session`, `sshd-auth`, `ssh-keygen` (OpenSSH-portable from `sbom/rootfs.cdx.json`, built static by `nos-build initramfs` (`src/boot.rs`): no PAM, utmp, kerberos, security keys, ssh client, scp or sftp).
+- `sshd`, `sshd-session`, `sshd-auth`, `ssh-keygen` (OpenSSH-portable from `sbom/rootfs.cdx.json`, built static by `nos-build disk` (`src/boot.rs`): no PAM, utmp, kerberos, security keys, ssh client, scp or sftp).
 - `/etc/{passwd,group,shells,shadow,ssh/sshd_config}` from `image/etc/`, device nodes `/dev/console` and `/dev/null`, empty `/var/empty /proc /sys /run /tmp /root`.
 - Built with the kernel's own `gen_init_cpio` (compiled from the pinned kernel source), fixed mtime, root:root, fixed file order.
 
@@ -14,7 +14,7 @@
 
 ## Credentials are build inputs, never in git
 - Default image: root locked (`!`), `image/authorized_keys` empty: no remote login.
-- To log in: put public keys in `image/authorized_keys`, and optionally a sha512-crypt hash (`mkpasswd -m sha-512`) in the gitignored `image/local/root.hash`. `nos-build initramfs --creds <dir>` takes `authorized_keys` and `root.hash` from another directory instead (the boot test does this with throwaway credentials).
+- To log in: put public keys in `image/authorized_keys`, and optionally a sha512-crypt hash (`mkpasswd -m sha-512`) in the gitignored `image/local/root.hash`. `nos-build disk --creds <dir>` takes `authorized_keys` and `root.hash` from another directory instead (the boot test does this with throwaway credentials).
 
 ## Reproducibility
 - The cpio hash is identical across rebuilds and across the bookworm and trixie buildenv chains (`c66f050c…`).
