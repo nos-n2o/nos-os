@@ -214,7 +214,7 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     for f in ["bzImage", "grubx64.efi"] {
         fs::copy(Path::new(boot_dir).join(f), o.join("boot").join(f))?;
     }
-    crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys)?;
+    crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, None)?;
     t.disk = o.join("disk/nos.img");
 
     println!("== boot 1: default cmdline (no network config)");
@@ -360,8 +360,19 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         }
         pass("a modified root partition is refused (dm-verity)");
         if let Some(q) = t.qemu.as_mut() {
-            q.kill()?;
+            let _ = q.kill();
+            let _ = q.wait();
         }
+        t.qemu = None;
+        // IMA: a disk whose ssh-keygen lost its signature (still verity-valid, it is part of the image) must not run it
+        println!("== boot 6: one executable without an IMA signature");
+        crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, Some("usr/bin/ssh-keygen"))?;
+        let _ = fs::remove_file(t.dir.join("disk.img"));
+        t.boot_vm("")?;
+        if !t.waitfor(|l| l.contains("nos-init: exec /usr/bin/ssh-keygen: Permission denied"), 20) {
+            return Err(t.fail("an executable without a signature was not refused by IMA"));
+        }
+        pass("an executable without an IMA signature is refused (Permission denied)");
     }
     println!("boot-test: OK");
     Ok(())

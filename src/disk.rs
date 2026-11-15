@@ -56,8 +56,9 @@ fn run(c: &mut Command) -> Res<()> {
 }
 
 /// out: where the kernel and GRUB are (<out>/boot) and the image goes (<out>/disk/nos.img).
+/// `unsigned`: test hook, a path (relative, no leading /) left without an IMA signature.
 /// `keys`: the creds dir whose local/sign key GRUB was built with (nos-build boot); `creds`: ssh keys and root hash for the rootfs.
-pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<()> {
+pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Option<&str>) -> Res<()> {
     let boot_dir = Path::new(out).join("boot");
     for f in ["bzImage", "grubx64.efi"] {
         if !boot_dir.join(f).exists() {
@@ -66,7 +67,7 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     }
     let dir = Path::new(out).join("disk");
     fs::create_dir_all(&dir)?;
-    let (s, epoch, l) = boot::stage(&dir.to_string_lossy(), creds, nos)?;
+    let (s, epoch, l) = boot::stage(&dir.to_string_lossy(), creds, nos, keys)?;
 
     ui::begin("disk: root tree");
     let root = "/build/root";
@@ -93,19 +94,41 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     // read-only root: no journal; fixed uuid and hash seed so the bytes are reproducible
     mk(&[SBIN_MKE2FS, "-q", "-t", "ext4", "-b", "4096", "-L", "nos-system", "-U", &uuid(0x12), "-m", "0", "-O", "^has_journal,^resize_inode",
         "-E", &format!("root_owner=0:0,hash_seed={},lazy_itable_init=0", uuid(0x12)), "-d", root, sys])?;
+    // xattrs, set offline with debugfs: file capabilities (NOS daemons) and, on every executable and shared object, the IMA signature
+    let mut cmds = String::new();
     if nos.is_some() {
-        let mut cmds = String::new();
         for (i, (name, caps)) in CAPS.iter().enumerate() {
             let mut v = vec![0x01, 0, 0, 0x02]; // VFS_CAP_REVISION_2 | EFFECTIVE; permitted (low), inheritable, permitted/inheritable (high)
             v.extend(caps.to_le_bytes());
             v.extend([0u8; 12]);
             let blob = format!("/build/cap{i}");
-            s.write_file(&blob, std::str::from_utf8(&v)?, "644")?;
+            s.write_bytes(&blob, &v, "644")?;
             cmds += &format!("ea_set -f {blob} /usr/local/bin/{name} security.capability\n");
         }
-        s.write_file("/build/debugfs.cmds", &cmds, "644")?;
-        mk(&[SBIN_DEBUGFS, "-w", "-f", "/build/debugfs.cmds", sys])?;
     }
+    ui::begin("disk: IMA signatures");
+    let keyhome = crate::sign::keys(keys)?;
+    let tmp = dir.join("ima-tmp");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp)?;
+    let files = s.out(&["find", root, "-type", "f", "-perm", "/111", "-printf", "%P\\n"])?; // all executables and libraries (every .so ships 0755)
+    let mut nsigned = 0;
+    for (i, rel) in files.lines().enumerate() {
+        if unsigned == Some(rel) {
+            continue; // boot-test only: one binary left unsigned, IMA must refuse to run it
+        }
+        let local = tmp.join(i.to_string());
+        s.fetch_file(&format!("{root}/{rel}"), &local)?;
+        let blob = format!("/build/ima{i}");
+        s.write_bytes(&blob, &crate::sign::ima_sig(&keyhome, &local)?, "644")?;
+        cmds += &format!("ea_set -f {blob} /{rel} security.ima\n");
+        nsigned += 1;
+        fs::remove_file(&local)?;
+    }
+    let _ = fs::remove_dir_all(&tmp);
+    ui::note(&format!("{nsigned} files signed"));
+    s.write_file("/build/debugfs.cmds", &cmds, "644")?;
+    mk(&[SBIN_DEBUGFS, "-w", "-f", "/build/debugfs.cmds", sys])?;
     let data = "/build/data.ext4";
     s.run(&["truncate", "-s", &(DATA_MB * MB).to_string(), data])?;
     let owner = if nos.is_some() { "100:100" } else { "0:0" }; // the nos user owns /var/lib/nos
@@ -124,7 +147,7 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     let rh = hex(&roothash);
     let (esp_u, sys_u) = (uuid(0x01), uuid(0x02));
     let table = format!("system,,,ro,0 {} verity 1 PARTUUID={sys_u} PARTUUID={sys_u} {BLK} {BLK} {nblocks} {nblocks} sha256 {rh} {SALT}", sysimg.len() / 512);
-    let cmdline = format!("set extra='root=/dev/dm-0 ro rootfstype=ext4 rootwait dm-mod.waitfor=PARTUUID={sys_u}'\nset dmarg='dm-mod.create={table}'\n");
+    let cmdline = format!("set extra='root=/dev/dm-0 ro rootfstype=ext4 rootwait ima_appraise=enforce dm-mod.waitfor=PARTUUID={sys_u}'\nset dmarg='dm-mod.create={table}'\n");
 
     ui::begin("disk: ESP and GPT");
     let esp = dir.join("esp.img");
@@ -136,7 +159,7 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         fs::copy(from, stage.join(to))?;
     }
     fs::write(stage.join("cmdline.cfg"), &cmdline)?;
-    let key = crate::sign::key(keys)?;
+    let key = keyhome.clone();
     for f in ["bzImage", "cmdline.cfg"] {
         crate::sign::sign(&key, &stage.join(f))?; // GRUB enforces these (boot/grub.cfg); the root hash is only as trusted as cmdline.cfg
     }

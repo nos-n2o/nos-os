@@ -34,3 +34,6 @@ Linux 6.12.116 (pinned in `sbom/toolchain.cdx.json`, the single place for the ke
 ## RANDSTRUCT seed
 - The kernel draws its struct-layout seed from `/dev/urandom`, so the first kernel build generates one under `<creds>/local/randstruct.seed` (gitignored, mode 0600) and later builds reuse it: same creds dir gives a reproducible `bzImage`, and a fresh creds dir (or deleting the file) gives a new layout.
 - Keep the seed out of git and out of the image: whoever has it can compute the layout. A reproducibility check therefore needs both builds to share the creds dir. Release images should use their own secret seed.
+
+## IMA appraisal
+- `kernel/fragments/ima.config`: IMA appraisal only (no measurement, TPM or EVM). It needs xattrs, which ext4 on the disk image provides: the initramfs xattr patch is not needed. A self-signed cert cannot enter the `.ima` keyring (`ENOKEY`), hence a throwaway CA built in as `SYSTEM_TRUSTED_KEYS` and a signing cert signed by it loaded from `/etc/keys/x509_ima.der`. The policy is loaded by init (`docs/init.md`), one rule per write.

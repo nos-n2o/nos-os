@@ -175,6 +175,7 @@ static pid_t spawn(struct svc *s)
 	if (s->uid && (setgroups(0, NULL) || setgid(s->gid) || setuid(s->uid)))
 		_exit(127);
 	execve(s->argv[0], s->argv, envp);
+	dprintf(2, "nos-init: exec %s: %s\n", s->argv[0], strerror(errno));
 	_exit(127);
 }
 
@@ -219,6 +220,21 @@ int main(void)
 	mnt("devpts", "/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "mode=0620,ptmxmode=0666");
 	mnt("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755"); /* nothing writable is executable */
 	mnt("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=1777");
+	/* IMA: from here on only executables and libraries with a valid signature (security.ima, by the key built into the kernel) run.
+	 * The policy can be loaded once; failing to load it must not leave a running system without it. */
+	mnt("securityfs", "/sys/kernel/security", "securityfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+	{
+		/* the kernel takes one rule per write and refuses a write at a nonzero offset */
+		static const char *const pol[] = { "appraise func=BPRM_CHECK appraise_type=imasig\n", "appraise func=MMAP_CHECK appraise_type=imasig\n" };
+		int fd = open("/sys/kernel/security/ima/policy", O_WRONLY), bad = fd < 0;
+		for (size_t i = 0; !bad && i < sizeof pol / sizeof *pol; i++)
+			bad = lseek(fd, 0, SEEK_SET) < 0 || write(fd, pol[i], strlen(pol[i])) != (ssize_t)strlen(pol[i]);
+		if (bad || close(fd)) {
+			say("IMA policy: %s", strerror(errno));
+			sync();
+			reboot(LINUX_REBOOT_CMD_POWER_OFF);
+		}
+	}
 	mount_data();
 #ifdef NOS
 	if (chown("/var/lib/nos", NOS_UID, NOS_UID) || chmod("/var/lib/nos", 0750)) /* config.yaml and state: the nos user's, persistent on the data partition */

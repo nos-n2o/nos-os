@@ -124,9 +124,13 @@ impl Session {
 
     /// Create a file in the container with the given content and mode.
     pub fn write_file(&self, path: &str, content: &str, mode: &str) -> Res<()> {
+        self.write_bytes(path, content.as_bytes(), mode)
+    }
+
+    pub fn write_bytes(&self, path: &str, content: &[u8], mode: &str) -> Res<()> {
         let mut c = self.cmd_with(&["tee", path], false, &[], true);
         let mut ch = c.stdin(Stdio::piped()).stdout(Stdio::null()).spawn()?;
-        ch.stdin.take().unwrap().write_all(content.as_bytes())?;
+        ch.stdin.take().unwrap().write_all(content)?;
         if !ch.wait()?.success() {
             return Err(format!("write {path} failed").into());
         }

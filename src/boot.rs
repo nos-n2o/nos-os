@@ -35,7 +35,8 @@ pub fn kernel(out: &str, creds: &str) -> Res<()> {
     crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
         let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
     fs::create_dir_all(out)?;
-    let mut s = session()?;
+    let keydir = crate::sign::keys(creds)?.join("pub").to_string_lossy().into_owned();
+    let mut s = Session::start(IMAGE, &[(".", "/src", true), ("cache", "/cache", true), (keydir.as_str(), "/sign", true)])?;
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
     // Reproducibility: fixed path, user, host, time (no wall clock or builder name in the image).
     for (k, v) in [("KBUILD_BUILD_TIMESTAMP", format!("@{epoch}")), ("KBUILD_BUILD_USER", "nos".into()), ("KBUILD_BUILD_HOST", "nos-os".into()), ("KBUILD_BUILD_VERSION", "1".into()),
@@ -61,6 +62,7 @@ pub fn kernel(out: &str, creds: &str) -> Res<()> {
     s.write_file("/tmp/frags.config", &frags, "644")?;
     s.run_quiet(&["scripts/kconfig/merge_config.sh", "-m", "-O", ".", ".config", "/tmp/frags.config"])?;
     s.run(&["./scripts/config", "--set-str", "LOCALVERSION", "-nos"])?;
+    s.run(&["./scripts/config", "--set-str", "SYSTEM_TRUSTED_KEYS", "/sign/ca.pem"])?; // IMA trusts only this cert (per creds): see src/sign.rs
     s.run(&["make", "-s", "olddefconfig"])?;
 
     // Audit: every requested symbol must have survived kconfig dependency resolution; no forbidden one may be on.
@@ -109,8 +111,8 @@ pub fn grub(out: &str, creds: &str) -> Res<()> {
     crate::fetch::fetch("sbom/boot.cdx.json", "cache")?;
         let tarball = sbom::tarball("sbom/boot.cdx.json", "grub")?;
     fs::create_dir_all(out)?;
-    let key = crate::sign::key(creds)?; // the public key is embedded: GRUB refuses anything not signed by it
-    let keydir = key.to_string_lossy().into_owned();
+    let key = crate::sign::keys(creds)?; // the public key is embedded: GRUB refuses anything not signed by it
+    let keydir = key.join("pub").to_string_lossy().into_owned();
     let mut s = Session::start(IMAGE, &[(".", "/src", true), ("cache", "/cache", true), (keydir.as_str(), "/sign", true)])?;
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
     s.env("CFLAGS", "-O2 -ffile-prefix-map=/build=."); // host tools (grub-mkimage) static, like everything else
@@ -178,12 +180,13 @@ fn openssh(s: &mut Session, dest: &str) -> Res<()> {
 /// The rootfs content as a list of dir/file/slink lines (the source of the disk image's root tree; devtmpfs provides the device nodes). Credentials are build inputs, never in git:
 /// <creds>/authorized_keys (public keys) and optional <creds>/root.hash (sha512-crypt). Default is image/ (empty keys, root locked).
 /// `nos`: a `nos-build nos --dynamic` release dir; its daemons and exactly the shared objects they need go into the image, and init gets -DNOS.
-pub fn stage(out: &str, creds: &str, nos: Option<&str>) -> Res<(Session, String, Vec<String>)> {
+pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<(Session, String, Vec<String>)> {
     crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
     crate::fetch::fetch("sbom/rootfs.cdx.json", "cache")?;
     fs::create_dir_all(out)?;
     let nos_host = nos.map(|d| fs::canonicalize(d).map(|p| p.to_string_lossy().into_owned())).transpose().map_err(|e| format!("NOS build dir (run nos-build nos --dynamic): {e}"))?;
-    let mut mounts = vec![(".", "/src", true), ("cache", "/cache", true)];
+    let keydir = crate::sign::keys(keys)?.join("pub").to_string_lossy().into_owned();
+    let mut mounts = vec![(".", "/src", true), ("cache", "/cache", true), (keydir.as_str(), "/sign", true)];
     if let Some(n) = &nos_host {
         mounts.push((n.as_str(), "/nos-bin", true));
     }
@@ -220,7 +223,7 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>) -> Res<(Session, String,
     for d in ["proc", "sys", "run", "bin", "etc", "etc/ssh", "usr", "usr/bin", "usr/sbin", "usr/libexec", "var", "var/empty", "var/lib"] {
         l.push(format!("dir /{d} 0755 0 0"));
     }
-    l.extend(["dir /lib 0755 0 0", "dir /tmp 1777 0 0", "dir /root 0700 0 0", "dir /root/.ssh 0700 0 0", "slink /var/run /run 0777 0 0"].map(String::from));
+    l.extend(["dir /etc/keys 0755 0 0", "file /etc/keys/x509_ima.der /sign/ima.der 0644 0 0", "dir /lib 0755 0 0", "dir /tmp 1777 0 0", "dir /root 0700 0 0", "dir /root/.ssh 0700 0 0", "slink /var/run /run 0777 0 0"].map(String::from));
     l.push("dir /sbin 0755 0 0".into());
     l.push(format!("file /sbin/init {w}/init 0755 0 0"));
     // shared objects: musl's loader (which is also libc), libcrypto and libz

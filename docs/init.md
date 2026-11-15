@@ -22,3 +22,5 @@ PID 1 in about 190 lines of C, built static with the toolchain (`nos-build disk`
 ## Login
 - With `-DNOS` init starts `/usr/local/bin/nos` on ttyS0 as uid 100 instead of bash. `nos-configd` seeds `admin`/`admin` when the config has no users; the login goes through `nos-watchdogd`, so it works once the daemons are up.
 - `boot-test --nos` checks the login prompt, `admin`/`admin` reaching the shell, and does its process checks and poweroff over ssh (no shell on the console). reedline needs a terminal that answers cursor-position queries, which the test harness does not.
+
+- IMA: after the mounts init mounts securityfs and writes the appraisal policy (exec and exec-mmap need an `imasig` signature); if that fails it powers off instead of running without it. A service whose binary is refused logs `nos-init: exec <path>: Permission denied`.

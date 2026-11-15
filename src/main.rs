@@ -35,6 +35,7 @@ const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the r
   repro                                        toolchain built under bookworm and trixie: hashes must match
   sbom-update [--apply] [--only NAME]          list (or apply) newer upstream releases of the SBOM components
   fetch [sbom [dir]] | sbom-bump <name> <version>
+--rekey (kernel|grub|boot|all|disk): drop <creds>/local/sign first, so new signing keys are made; kernel, grub and disk must then all be rebuilt.
 Defaults: --out out, --creds image. --base/--suite override the builder image pinned in docker/builder.Dockerfile.";
 
 fn opt<'a>(a: &'a [String], k: &str) -> Option<&'a str> {
@@ -49,6 +50,9 @@ fn dispatch(a: &[String]) -> Res<()> {
     let creds = opt(a, "--creds").unwrap_or("image");
     let (base, suite) = (opt(a, "--base"), opt(a, "--suite"));
     let boot_dir = format!("{out}/boot");
+    if a.iter().any(|x| x == "--rekey") {
+        let _ = std::fs::remove_dir_all(format!("{creds}/local/sign")); // new boot (gpg) and IMA keys: rebuild boot, then disk
+    }
     match a[0].as_str() {
         "fetch" => fetch::fetch(a.get(1).map_or("sbom/toolchain.cdx.json", |s| s), a.get(2).map_or("cache", |s| s)),
         "sbom-bump" => fetch::bump(a.get(1).ok_or(USAGE)?, a.get(2).ok_or(USAGE)?),
@@ -73,7 +77,7 @@ fn dispatch(a: &[String]) -> Res<()> {
         "kernel" => boot::kernel(&boot_dir, creds),
         "grub" => boot::grub(&boot_dir, creds),
         "boot" => image::boot(out, creds),
-        "disk" => disk::build(out, creds, nos_dir.as_deref(), creds),
+        "disk" => disk::build(out, creds, nos_dir.as_deref(), creds, None),
         "boot-test" => bootest::run_test(&boot_dir, nos_dir.as_deref(), creds),
         "kernel-smoke" => boot::smoke(),
         "rust-smoke" => rust::smoke(out),

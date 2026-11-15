@@ -19,6 +19,7 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 | GRUB 2.12 (x86_64-efi) | Done: one self-contained `grubx64.efi` |
 | Init, OpenSSH, serial login | Done, booted and tested under QEMU/OVMF |
 | Disk image: GPT, dm-verity read-only root, persistent data, no initramfs | Done ([docs/disk.md](docs/disk.md)) |
+| Per-binary signatures: IMA appraisal, `security.ima` on every executable and library, unsigned code refused (`EACCES`) | Done (`boot-test` checks it) |
 | Signed boot chain: GRUB enforces a per-creds key on the kernel and `cmdline.cfg` (which holds the root hash) | Done; Secure Boot (signed `grubx64.efi`) not yet |
 | Rust 1.99.0 (rustc, cargo; musl-hosted) in the build image, bootstrapped from source via mrustc | Done (`nos-build rust`, docs/rust.md); not in the runtime image |
 | NOS itself running on the image | **Not yet** (NOS is built for glibc today; needs a musl build) |
