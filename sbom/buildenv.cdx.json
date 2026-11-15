@@ -40,6 +40,14 @@
         {
           "name": "nos-os:package",
           "value": "madler/zlib"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.xz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "5ED46A6721D365587791E2AA783FCD8E58BCAFBA"
         }
       ]
     },
@@ -73,6 +81,14 @@
         {
           "name": "nos-os:package",
           "value": "tukaani-project/xz"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://github.com/tukaani-project/xz/releases/download/v5.4.7/xz-5.4.7.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "3690C240CE51B4670D30AD1C38EE757D69184620"
         }
       ]
     },
@@ -106,6 +122,14 @@
         {
           "name": "nos-os:package",
           "value": "facebook/zstd"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "4EF4AC63455FC9F4545D9B7DEF8FE99528B52FFD"
         }
       ]
     },
@@ -139,6 +163,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/bash/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/bash/bash-5.2.37.tar.gz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "7C0135FB088AAF6C66C650B9BB5869F064EA74AB"
         }
       ]
     },
@@ -172,6 +204,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/coreutils/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/coreutils/coreutils-9.5.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "6C37DC12121A5006BC1DB804DF6FD971306037D9"
         }
       ]
     },
@@ -205,6 +245,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/sed/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/sed/sed-4.9.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "155D3FC500C834486D1EEA677FD9FCCB000BEEEE"
         }
       ]
     },
@@ -238,6 +286,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/grep/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/grep/grep-3.11.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "155D3FC500C834486D1EEA677FD9FCCB000BEEEE"
         }
       ]
     },
@@ -271,6 +327,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/gawk/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/gawk/gawk-5.3.1.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "D1967C63788713177D861ED7DF597815937EC0D2"
         }
       ]
     },
@@ -304,6 +368,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/findutils/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/findutils/findutils-4.10.0.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "A5189DB69C1164D33002936646502EF796917195"
         }
       ]
     },
@@ -337,6 +409,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/diffutils/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/diffutils/diffutils-3.10.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "155D3FC500C834486D1EEA677FD9FCCB000BEEEE"
         }
       ]
     },
@@ -370,6 +450,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/tar/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/tar/tar-1.35.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "325F650C4C2B6AD58807327A3602B07F55D0C732"
         }
       ]
     },
@@ -403,6 +491,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/gzip/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/gzip/gzip-1.13.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "155D3FC500C834486D1EEA677FD9FCCB000BEEEE"
         }
       ]
     },
@@ -436,6 +532,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/make/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "6D4EEB02AD834703510B117680CB727A20C79BB2"
         }
       ]
     },
@@ -469,6 +573,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/m4/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/m4/m4-1.4.19.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "71C2CC22B1C4602927D2F3AAA7A16B4A2527436A"
         }
       ]
     },
@@ -502,6 +614,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/bison/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/bison/bison-3.8.2.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "7DF84374B1EE1F9764BBE25D0DDCAA3278D5264E"
         }
       ]
     },
@@ -535,6 +655,14 @@
         {
           "name": "nos-os:package",
           "value": "westes/flex"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://github.com/westes/flex/releases/download/v2.6.4/flex-2.6.4.tar.gz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "56C67868E93390AA1039AD1CE4B29C8D64885307"
         }
       ]
     },
@@ -568,6 +696,14 @@
         {
           "name": "nos-os:package",
           "value": "gavinhoward/bc"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://github.com/gavinhoward/bc/releases/download/7.0.3/bc-7.0.3.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "FF360647C7A7147F27DAAEC1B132F881C306590A"
         }
       ]
     },
@@ -601,6 +737,14 @@
         {
           "name": "nos-os:package",
           "value": "openssl/openssl"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://github.com/openssl/openssl/releases/download/openssl-3.3.2/openssl-3.3.2.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "BA5473A2B0587B07FB27CF2D216094DFD0CB81EF"
         }
       ]
     },
@@ -634,6 +778,10 @@
         {
           "name": "nos-os:package",
           "value": "https://www.cpan.org/src/5.0/"
+        },
+        {
+          "name": "nos-os:unsigned",
+          "value": "cpan publishes only a SHA-256 next to the tarball (same host), no signature"
         }
       ]
     },
@@ -667,6 +815,14 @@
         {
           "name": "nos-os:package",
           "value": "https://sourceware.org/elfutils/ftp/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://sourceware.org/elfutils/ftp/0.191/elfutils-0.191.tar.bz2.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "6C2B631563B8D330578D3CB474FD3FA2779E7073"
         }
       ]
     },
@@ -696,6 +852,14 @@
         {
           "name": "nos-os:frozen",
           "value": "unmaintained upstream"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "http://www.lysator.liu.se/~nisse/misc/argp-standalone-1.3.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "90A28166513FCBF183898570915ACC45A8F4C2FD"
         }
       ]
     },
@@ -729,6 +893,10 @@
         {
           "name": "nos-os:package",
           "value": "void-linux/musl-fts"
+        },
+        {
+          "name": "nos-os:unsigned",
+          "value": "GitHub tag archive; no release signature"
         }
       ]
     },
@@ -762,6 +930,10 @@
         {
           "name": "nos-os:package",
           "value": "void-linux/musl-obstack"
+        },
+        {
+          "name": "nos-os:unsigned",
+          "value": "GitHub tag archive; no release signature"
         }
       ]
     },
@@ -795,6 +967,10 @@
         {
           "name": "nos-os:package",
           "value": "jqlang/jq"
+        },
+        {
+          "name": "nos-os:unsigned",
+          "value": "release publishes only sha256sum.txt (same host), no signature"
         }
       ]
     },
@@ -824,6 +1000,14 @@
         {
           "name": "nos-os:frozen",
           "value": "releases are rare; check by hand"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "EC3CFE88F6CA0788774F5C1D1AA44BE649DE760A"
         }
       ]
     },
@@ -857,6 +1041,14 @@
         {
           "name": "nos-os:package",
           "value": "tytso/e2fsprogs"
+        },
+        {
+          "name": "nos-os:sums",
+          "value": "https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.1/sha256sums.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "B8868C80BA62A1FFFAF5FDA9632D3A06589DA6B1"
         }
       ]
     }

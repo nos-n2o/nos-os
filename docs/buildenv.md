@@ -29,5 +29,5 @@ Everything the Linux kernel's build needs on the host side, built from source wi
 - Found and fixed on the way: perl's Configure stamps `date` into `Config.pm`/`config.h` (shimmed in the perl recipe in `recipes.rs`), tar baked in the builder's `lbzip2`.
 
 ## Known limits
-- Hashes are trust-on-first-use, same as the toolchain: issue #1.
+- Upstream signatures are checked as for the toolchain (docs/toolchain.md); perl and jq are unsigned upstream.
 - Build helpers that run during the build (bc's `strgen`) must be linked statically; pass `--static` through their host flags.

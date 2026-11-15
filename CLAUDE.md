@@ -16,14 +16,15 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 - Credentials (ssh keys, root hash) are build inputs under `image/` / `image/local/` (gitignored), never committed. The bring-up serial shell and root ssh are temporary: `nos` becomes the login program.
 - Each SBOM component has `nos-os:datasource`/`nos-os:package` (or `nos-os:frozen`) properties that Renovate reads (`renovate.json`, `docs/sbom-updates.md`); `nos-build sbom-update` checks locally, `nos-build sbom-bump` rewrites version/URL/hash. New component: add those properties.
 - `nos-build` (this repo's one Rust binary: `src/`, vendored deps in `vendor/`, `cargo build --release`) is the whole build and the only entry point: no Makefile, no bash/shell scripts. It orchestrates from outside the containers (`docker exec` argv, nothing copied in) and is never part of an image. Every stage must keep the artifact hashes (docs/boot.md, README). Output is terse (log in `out/nos-build-*.log`, `-v` streams). Plan: docs/rust.md.
-- Hashes in the SBOMs are trust-on-first-use until issue #1 lands.
+- Every SBOM component needs `nos-os:sig`/`nos-os:sums` + `nos-os:sig-key` (key in `sbom/keys/`) or `nos-os:unsigned` + reason; `nos-build fetch`/`verify-sbom` enforce it (src/verify.rs).
 - Build helpers that run during a build must be linked statically (`--static`); builder detection leaking into binaries breaks reproducibility, so pin it in the recipe.
 
 ## Status and next steps (keep in sync with README.md)
 - Done and booted under QEMU/OVMF: toolchain, buildenv (pass A/B), kernel, GRUB, init, OpenSSH, serial login. All artifacts reproducible across Debian bookworm/trixie bootstraps.
 - Also done: disk image (verity root, persistent data, no initramfs) and GRUB signature enforcement (key under `<creds>/local/sign/`, gitignored).
 - Also done: IMA per-binary signatures and Secure Boot (cert enrolled only in the QEMU test; real hardware enrollment is manual).
-- Not done: upstream signature checks (issue #1), installer.
+- Also done: upstream signature checks (issue #1; six components are unsigned upstream and listed).
+- Not done: installer.
 - `README.md` is the human-readable overview and must be updated whenever a layer, command, hash or decision changes; `docs/*.md` has one page per layer.
 
 ## Agent tooling requirements

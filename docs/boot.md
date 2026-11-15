@@ -27,4 +27,4 @@
 
 ## Not done yet
 - No installer for the disk image; Secure Boot keys are enrolled only in the QEMU test.
-- Hashes of the GRUB tarball are trust-on-first-use (issue #1).
+- The GRUB tarball is verified against the GNU maintainer key pinned in `sbom/keys/` (docs/toolchain.md).

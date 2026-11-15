@@ -40,6 +40,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/binutils/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/binutils/binutils-2.43.1.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "3A24BC1E8FB409FA9F14371813FCEF89DD9E3C4F"
         }
       ]
     },
@@ -73,6 +81,14 @@
         {
           "name": "nos-os:package",
           "value": "linux"
+        },
+        {
+          "name": "nos-os:sums",
+          "value": "https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "B8868C80BA62A1FFFAF5FDA9632D3A06589DA6B1"
         }
       ]
     },
@@ -106,6 +122,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/gmp/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "343C2FF0FBEE5EC2EDBEF399F3599FF828C67298"
         }
       ]
     },
@@ -139,6 +163,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/mpfr/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/mpfr/mpfr-4.2.1.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "A534BE3F83E241D918280AEB5831D11A0D4DB02A"
         }
       ]
     },
@@ -172,6 +204,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/mpc/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/mpc/mpc-1.3.1.tar.gz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "AD17A21EF8AED8F1CC02DBD9F7D5C9BF765C61E3"
         }
       ]
     },
@@ -201,6 +241,10 @@
         {
           "name": "nos-os:frozen",
           "value": "bumped with gcc by hand"
+        },
+        {
+          "name": "nos-os:unsigned",
+          "value": "no signature published by the author or sourceforge"
         }
       ]
     },
@@ -234,6 +278,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/gcc/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/gcc/gcc-14.2.0/gcc-14.2.0.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "D3A93CAD751C2AF4F8C7AD516C35B99309B5FA62"
         }
       ]
     },
@@ -267,6 +319,14 @@
         {
           "name": "nos-os:package",
           "value": "https://musl.libc.org/releases/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://musl.libc.org/releases/musl-1.2.5.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "836489290BB6B70F99FFDA0556BCDB593020450F"
         }
       ]
     }

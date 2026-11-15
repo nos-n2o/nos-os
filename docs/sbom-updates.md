@@ -5,7 +5,7 @@ Renovate watches upstream releases for every component in `sbom/*.cdx.json` and 
 ## How it works
 - Each component carries `nos-os:datasource` + `nos-os:package` properties (where releases come from): `github-tags` (`owner/repo`), `custom.index` (an HTML directory listing such as `ftp.gnu.org/gnu/<name>/`) or `custom.kernel` (kernel.org `releases.json`). `nos-os:frozen` marks components that are not tracked (argp-standalone, bzip2, isl) with the reason.
 - `renovate.json`: a `jsonata` manager reads those properties; `packageRules` hold the version policy (gcc stays 14.x, linux 6.12.x, openssl 3.x, xz skips the backdoored 5.6.0/5.6.1, perl stable lines only). The builder base image digest (`docker/builder.Dockerfile` and the `BASE` default in the `Makefile`) is tracked too.
-- `nos-build sbom-bump <name> <version>` is Renovate's post-upgrade task: it rewrites version, purl, bom-ref and URL, downloads the tarball and writes the new SHA-256. The hash is trust-on-first-use until signature checks land (issue #1): `src/fetch.rs` is where they go.
+- `nos-build sbom-bump <name> <version>` is Renovate's post-upgrade task: it rewrites version, purl, bom-ref and URL, downloads the tarball and writes the new SHA-256. It also fetches the new signature and refuses the bump unless it verifies against the pinned key (`nos-os:sig-key`, `sbom/keys/`); a release signed by a new key needs that key reviewed and added first.
 - `.github/workflows/renovate.yml` runs it weekly (and on demand) with the repo secret `RENOVATE_TOKEN`.
 
 ## Run it locally

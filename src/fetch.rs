@@ -2,7 +2,7 @@ use crate::sbom::{self, Res};
 use std::{fs, path::Path, process::Command};
 
 /// Download with the host's curl (no TLS stack in the driver); refuse any file whose SHA-256 differs.
-fn download(url: &str, to: &Path) -> Res<()> {
+pub(crate) fn download(url: &str, to: &Path) -> Res<()> {
     let part = to.with_extension("part");
     let ok = Command::new("curl").args(["-fsSL", "--retry", "3", "-o"]).arg(&part).arg(url).stdout(crate::ui::out()).stderr(crate::ui::err()).status()?.success();
     if !ok {
@@ -25,13 +25,13 @@ pub fn fetch(sbom_path: &str, dir: &str) -> Res<()> {
             let _ = fs::remove_file(&f);
             return Err(format!("HASH MISMATCH: {}", f.display()).into());
         }
-        crate::ui::log(&format!("ok {}", f.display()));
+        crate::ui::log(&format!("ok {}: {}", f.display(), crate::verify::check(c, &f)?));
     }
     Ok(())
 }
 
 /// Move one component to a new version: version, purl, bom-ref and URL are rewritten, the SHA-256 is recomputed
-/// from the download. ponytail: the hash is trust-on-first-use (issue #1); verify upstream signatures here once that lands.
+/// from the download, after checking its upstream signature (src/verify.rs).
 pub fn bump(name: &str, new: &str) -> Res<()> {
     for path in fs::read_dir("sbom")?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with(".cdx.json")) {
         let path = path.to_string_lossy().into_owned();
@@ -39,10 +39,9 @@ pub fn bump(name: &str, new: &str) -> Res<()> {
         let Some(c) = doc["components"].as_array_mut().and_then(|v| v.iter_mut().find(|c| c["name"] == name)) else { continue };
         let old = c["purl"].as_str().ok_or("no purl")?.rsplit('@').next().unwrap().to_string();
         let url = sbom::url(c).ok_or("no URL")?.replace(&old, new);
-        let tmp = std::env::temp_dir().join(format!("nos-bump-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("nos-bump-{}-{}", std::process::id(), url.rsplit('/').next().unwrap()));
         download(&url, &tmp)?;
         let sum = sbom::sha256_file(&tmp)?;
-        let _ = fs::remove_file(&tmp);
         c["version"] = new.into();
         for k in ["purl", "bom-ref"] {
             c[k] = c[k].as_str().ok_or("missing field")?.replace(&old, new).into();
@@ -53,8 +52,16 @@ pub fn bump(name: &str, new: &str) -> Res<()> {
         for h in c["hashes"].as_array_mut().unwrap().iter_mut().filter(|h| h["alg"] == "SHA-256") {
             h["content"] = sum.clone().into();
         }
+        for p in c["properties"].as_array_mut().into_iter().flatten().filter(|p| ["nos-os:sig", "nos-os:sums"].contains(&p["name"].as_str().unwrap_or(""))) {
+            p["value"] = p["value"].as_str().unwrap().replace(&old, new).into();
+        }
+        // the new release must verify against the pinned key before the SBOM is touched (a new signer needs its key added to sbom/keys by hand)
+        let verdict = crate::verify::check(c, &tmp);
+        let _ = fs::remove_file(&tmp);
+        let _ = fs::remove_file(format!("{}.sig", tmp.display()));
+        let verdict = verdict?;
         sbom::save(&path, &doc)?;
-        println!("{name} {old} -> {new}  sha256 {sum}");
+        println!("{name} {old} -> {new}  sha256 {sum}  {verdict}");
         return Ok(());
     }
     Err(format!("no component {name} in sbom/").into())

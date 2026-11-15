@@ -24,7 +24,7 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 | Secure Boot: signed `grubx64.efi` and kernel, key enrolled in OVMF for the test | Done (`boot-test` refuses an unsigned bootloader); enrolling on real hardware is manual |
 | Rust 1.99.0 (rustc, cargo; musl-hosted) in the build image, bootstrapped from source via mrustc | Done (`nos-build rust`, docs/rust.md); not in the runtime image |
 | NOS itself running on the image | **Not yet** (NOS is built for glibc today; needs a musl build) |
-| Upstream signature checks | Not yet (see [Roadmap](#roadmap)) |
+| Upstream signature checks | Done: 41 of 47 SBOM components verified against pinned keys (`sbom/keys/`), 6 unsigned upstream and listed (`nos-build verify-sbom`) |
 
 ## How it fits together
 
@@ -59,6 +59,7 @@ nos-build rust-smoke                       # offline build of an aws-lc-rs crate
 nos-build kernel-smoke                     # kernel host tools build inside the shipped image
 nos-build repro                            # toolchain built twice (bookworm, trixie builders): hashes must match
 nos-build sbom-update                      # list newer upstream releases for the SBOM (--apply to apply)
+nos-build verify-sbom                      # hash + upstream signature of every SBOM component
 nos-build                                  # all commands
 ```
 
@@ -86,8 +87,8 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 | Artifact | SHA-256 (start) | Checked |
 |---|---|---|
 | Toolchain tar | `4eba90b0` | hardened defaults + plugin-capable dynamic gcc; bookworm vs trixie identical (`nos-build repro`). Was `f9c72945` |
-| Buildenv (pass B) tar | `864f9240` | two independent full `nos-build all` identical (was `9e528f13`) |
-| Rust `rust.tar` (1.99.0, musl host) | `94e193f9` | final step rebuilt on the new toolchain (the intermediate glibc steps are unchanged); chain across bootstraps not rechecked. Was `9d6e88a9` | whole chain (mrustc to 1.99.0) on bookworm and on trixie bootstraps: identical |
+| Buildenv (pass B) tar | `8aa4abcd` | with e2fsprogs; one build since (the two-build check was `864f9240`, before e2fsprogs) |
+| Rust `rust.tar` (1.99.0, musl host) | `94e193f9` | final step rebuilt on the new toolchain (the intermediate glibc steps are unchanged); chain across bootstraps not rechecked. Was `9d6e88a9` |
 | Disk image `out/disk/nos.img` (`--nos`) | `b04654f6` | two builds identical (root hash `11a06fe3`; needs `SOURCE_DATE_EPOCH` for mtools/mkfs.fat dir timestamps and a fixed signing time for sbsign). With the same `<creds>/local/sign` keys; the IMA and gpg signatures are deterministic |
 | `bzImage` / `grubx64.efi` | `49935ede` / `0d83722a` | IMA appraisal, no initramfs support; `grubx64.efi` embeds the boot signing public key. Rebuilt twice with the same keys: identical. `bzImage` depends on the RANDSTRUCT seed (`image/local/randstruct.seed`) and `grubx64.efi` on the signing key (`image/local/sign/`), both generated on first build and secret: comparable only between builds sharing them |
 
@@ -97,7 +98,7 @@ Things that broke reproducibility on the way, now fixed (worth knowing if you ad
 
 ## Security notes
 
-- **Hashes are trust-on-first-use**: they were computed from our own downloads, not checked against upstream signatures (only the kernel was compared with kernel.org's list). Tracked in [issue #1](https://github.com/nos-n2o/nos-os/issues/1).
+- **Upstream signatures** are checked for 41 of 47 components against keys pinned in `sbom/keys/` (the fingerprints came from keyservers once; see [docs/toolchain.md](docs/toolchain.md)). perl, jq, isl, musl-fts, musl-obstack and mrustc publish none: their hashes stay trust-on-first-use. [Issue #1](https://github.com/nos-n2o/nos-os/issues/1).
 - Upstream releases are tracked by Renovate (PRs, never auto-merged): [docs/sbom-updates.md](docs/sbom-updates.md).
 - Shipped binaries are musl: `init` is static; bash, sshd and ssh-keygen are dynamic against the three shared objects in the rootfs `/lib`. Nothing from the Debian bootstrap is in the result.
 - Default image: no remote login possible until you provide credentials.
@@ -105,7 +106,7 @@ Things that broke reproducibility on the way, now fixed (worth knowing if you ad
 ## Repository layout
 
 ```
-sbom/        CycloneDX lists of every upstream input (the source of truth)
+sbom/        CycloneDX lists of every upstream input (the source of truth); sbom/keys/ the pinned upstream signing keys
 src/ vendor/  nos-build: the one Rust binary that drives the whole workflow (recipes in src/recipes.rs)
 docker/      builder (Debian, pinned by digest + apt snapshot) and the FROM scratch image
 kernel/      config fragments and the forbidden-option list
@@ -120,7 +121,6 @@ docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 
 - Build NOS for musl (it is glibc/dynamic today) and run `nos-watchdogd` under this init: `/run/nos`, `/var/lib/nos`, a `nos` user, file capabilities.
 - Make `nos` the login program on ssh too (serial is done in NOS images); remove bash from the shipped image.
-- Verify upstream signatures for every SBOM component ([#1](https://github.com/nos-n2o/nos-os/issues/1)).
 - Installer for the disk image and Secure Boot key enrollment on real hardware (sb.crt as db; today manual).
 - Real NIC drivers per target hardware.
 - Pin the trixie base image by digest if `nos-build repro` becomes CI.

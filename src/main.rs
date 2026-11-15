@@ -8,6 +8,7 @@ mod bootest;
 mod buildenv;
 mod docker;
 mod fetch;
+mod verify;
 mod image;
 mod recipes;
 mod rust;
@@ -35,7 +36,8 @@ const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the r
   kernel-smoke                                 kernel host tools build inside the shipped image
   repro                                        toolchain built under bookworm and trixie: hashes must match
   sbom-update [--apply] [--only NAME]          list (or apply) newer upstream releases of the SBOM components
-  fetch [sbom [dir]] | sbom-bump <name> <version>
+  fetch [sbom [dir]] | sbom-bump <name> <version>   fetch checks hash and upstream signature
+  verify-sbom                                  fetch and check every component of every SBOM (hash + signature)
 --rekey (kernel|grub|boot|all|disk): drop <creds>/local/sign first, so new signing keys are made; kernel, grub and disk must then all be rebuilt.
 Defaults: --out out, --creds image. --base/--suite override the builder image pinned in docker/builder.Dockerfile.";
 
@@ -56,6 +58,12 @@ fn dispatch(a: &[String]) -> Res<()> {
     }
     match a[0].as_str() {
         "fetch" => fetch::fetch(a.get(1).map_or("sbom/toolchain.cdx.json", |s| s), a.get(2).map_or("cache", |s| s)),
+        "verify-sbom" => {
+            for f in ["toolchain", "buildenv", "boot", "rootfs", "rust"] {
+                fetch::fetch(&format!("sbom/{f}.cdx.json"), "cache")?;
+            }
+            Ok(())
+        }
         "sbom-bump" => fetch::bump(a.get(1).ok_or(USAGE)?, a.get(2).ok_or(USAGE)?),
         "sbom-update" => image::sbom_update(out, a.iter().any(|x| x == "--apply"), opt(a, "--only")),
         "rust" => rust::bootstrap(out, base, suite, opt(a, "--upto")),

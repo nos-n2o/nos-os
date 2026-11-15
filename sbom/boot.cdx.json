@@ -40,6 +40,14 @@
         {
           "name": "nos-os:package",
           "value": "https://ftp.gnu.org/gnu/grub/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://ftp.gnu.org/gnu/grub/grub-2.12.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "BE5C23209ACDDACEB20DB0A28C8189F1988C2166"
         }
       ]
     }

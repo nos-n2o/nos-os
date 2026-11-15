@@ -36,6 +36,10 @@
         {
           "name": "nos-os:frozen",
           "value": "bootstrap chain start: v0.12.0 is the newest mrustc that builds rustc 1.90.0"
+        },
+        {
+          "name": "nos-os:unsigned",
+          "value": "GitHub tag archive; no release signature"
         }
       ]
     },
@@ -65,6 +69,14 @@
         {
           "name": "nos-os:frozen",
           "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE"
         }
       ]
     },
@@ -94,6 +106,14 @@
         {
           "name": "nos-os:frozen",
           "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://static.rust-lang.org/dist/rustc-1.91.1-src.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE"
         }
       ]
     },
@@ -123,6 +143,14 @@
         {
           "name": "nos-os:frozen",
           "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://static.rust-lang.org/dist/rustc-1.92.0-src.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE"
         }
       ]
     },
@@ -152,6 +180,14 @@
         {
           "name": "nos-os:frozen",
           "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://static.rust-lang.org/dist/rustc-1.93.0-src.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE"
         }
       ]
     },
@@ -181,6 +217,14 @@
         {
           "name": "nos-os:frozen",
           "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://static.rust-lang.org/dist/rustc-1.94.0-src.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE"
         }
       ]
     },
@@ -210,6 +254,14 @@
         {
           "name": "nos-os:frozen",
           "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://static.rust-lang.org/dist/rustc-1.95.0-src.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE"
         }
       ]
     },
@@ -239,6 +291,14 @@
         {
           "name": "nos-os:frozen",
           "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://static.rust-lang.org/dist/rustc-1.96.0-src.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE"
         }
       ]
     },
@@ -268,6 +328,14 @@
         {
           "name": "nos-os:frozen",
           "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://static.rust-lang.org/dist/rustc-1.97.0-src.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE"
         }
       ]
     },
@@ -297,6 +365,14 @@
         {
           "name": "nos-os:frozen",
           "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://static.rust-lang.org/dist/rustc-1.98.0-src.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE"
         }
       ]
     },
@@ -326,6 +402,14 @@
         {
           "name": "nos-os:frozen",
           "value": "chain step; hash equals the one published at static.rust-lang.org/dist/rustc-1.90.0-src.tar.gz.sha256"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://static.rust-lang.org/dist/rustc-1.99.0-src.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE"
         }
       ]
     }

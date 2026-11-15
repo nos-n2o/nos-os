@@ -27,4 +27,4 @@ The rootfs is built by `nos-build disk` (`src/boot.rs` `stage`, `src/disk.rs`) i
 
 ## Known limits
 - Untested: sshd's seccomp sandbox beyond these logins; behaviour under real hardware serial/NIC. No persistence, so config and host keys do not survive a reboot.
-- Hashes of the OpenSSH tarball are trust-on-first-use (issue #1).
+- The OpenSSH tarball is verified against Damien Miller's key pinned in `sbom/keys/` (docs/toolchain.md).

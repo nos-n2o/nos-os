@@ -28,5 +28,8 @@ A hermetic, reproducible `x86_64-nos-linux-musl` GCC, built inside Docker from t
 - Edit version, URL and SHA-256 in the SBOM, run `nos-build toolchain` then `nos-build verify`.
 
 ## Known limits
-- **Hashes are trust-on-first-use.** They were computed from our own downloads; upstream signatures are not verified yet (only `linux` was compared with kernel.org's `sha256sums.asc`, whose signature was not checked either). Tracked in issue #1.
+- **Upstream signatures are checked** (`src/verify.rs`, issue #1). Every SBOM component carries either `nos-os:sig` (detached signature URL) or `nos-os:sums` (a signed SHA-256 list: kernel.org's `sha256sums.asc` for linux and e2fsprogs), plus `nos-os:sig-key`, the primary key fingerprint; or `nos-os:unsigned` with the reason. `nos-build fetch` (and so every build) refuses a tarball without a valid signature by that key, and `nos-build verify-sbom` rechecks all of them.
+- The public keys are pinned in `sbom/keys/<fingerprint>.asc` and imported into a throwaway GNUPGHOME: nothing is fetched at build time and no keyring is trusted. A tampered tarball with a matching edited hash fails the signature check.
+- The fingerprints were taken once from the GNU keyring, keys.openpgp.org/Ubuntu keyserver and kernel.org WKD (trust on first use of the *key*, reviewable in git). A signer change on upgrade fails `sbom-bump` until the new key is reviewed and added to `sbom/keys/`.
+- Unsigned upstream, listed explicitly: perl, jq (only a SHA-256 next to the tarball), isl, musl-fts, musl-obstack, mrustc (no signature published). Their hashes remain trust-on-first-use.
 - x86_64 only; no cross-arch.

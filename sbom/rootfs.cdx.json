@@ -40,6 +40,14 @@
         {
           "name": "nos-os:package",
           "value": "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "7168B983815A5EEF59A4ADFD2A3F414E736060BA"
         }
       ]
     }
