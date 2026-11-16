@@ -26,6 +26,8 @@
 - Make release keys once: `nos-build keygen --release --creds <dir>` (boot gpg key, IMA key and CA, Secure Boot cert, RANDSTRUCT seed; refuses an existing dir, never overwrites). Keep `<dir>` offline or on an HSM-backed host; whoever holds it can sign images. The release RANDSTRUCT layout differs from dev because the seed is per creds dir.
 - Build with `nos-build kernel|grub|boot|disk --release --creds <dir>` (`disk` also needs `--nos`). `--release` builds never create keys or the seed: anything missing fails the build.
 - `--release` refuses: no `--creds` or the default `image/`, `--rekey`, `all` (it builds a bring-up disk), `boot-test` (needs the private keys online; keeps using dev keys), and `disk` without `--nos`.
+- Anti-rollback epoch: `nos-build disk` writes `nos.epoch=<image/epoch>` to the signed `cmdline.cfg` (a constant, so the image stays reproducible); init refuses a lower one than it stored (`docs/init.md`). Bump the committed `image/epoch` by hand for each security release.
+- `--release` also uses `<creds>/local/epoch`, the last epoch released with these keys: `image/epoch` below it refuses the build (downgrade), equal is a rebuild (reused, logged `epoch unchanged since the last release`), higher is used and recorded. It never writes `image/epoch`. Dev builds never read or write the record.
 - `boot::stage()` also checks the tree it built: no `/bin/bash`, `/bin/sh`, `/usr/bin/ssh-keygen`, `/etc/ssh/sshd_config`, `/root/.ssh/*`, root hash `!`, init built with `-DNOS`.
 - The release image is not boot-tested with its own keys (they stay offline); the same tree is covered by `boot-test --nos`.
 
@@ -34,4 +36,4 @@
 - Host: `mkfs.fat`, `mtools`, `sgdisk` for the ESP and the GPT.
 
 ## Test
-- `nos-build boot-test [--nos]`: builds a disk with throwaway ssh credentials (and the real signing keys), boots it under QEMU/OVMF with Secure Boot on, checks the mounts (root `ro`, data `noexec`), that a file and the host key persist across a reboot, that GRUB refuses an edited `cmdline.cfg` with a stale signature, that a second disk with a partition named `nos-data` is ignored, that a `nos.data=` naming a partition of another disk mounts nothing, and that a corrupted root partition is refused.
+- `nos-build boot-test [--nos]`: builds a disk with throwaway ssh credentials (and the real signing keys), boots it under QEMU/OVMF with Secure Boot on, checks the mounts (root `ro`, data `noexec`), that a file and the host key persist across a reboot, that GRUB refuses an edited `cmdline.cfg` with a stale signature, that a second disk with a partition named `nos-data` is ignored, that a `nos.data=` naming a partition of another disk makes init power off, that a lower `nos.epoch=` or a missing one is refused while a higher one boots, that a cmdline without `nos.data=` boots with `epoch not enforced`, and that a corrupted root partition is refused.

@@ -392,6 +392,7 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         pass("poweroff stops the VM");
         }
         data_boots(&mut t)?;
+        epoch_boots(&mut t)?;
         // GRUB: a cmdline.cfg edit whose signature no longer matches (here: a different root hash would be the attack) must not boot
         println!("== boot 4: cmdline.cfg changed, signature stale");
         t.quiet = true;
@@ -462,6 +463,73 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     Ok(())
 }
 
+/// `base_cmd` with the `key` token (e.g. "nos.epoch=") set to `val`, or removed when None.
+fn cmd_tok(cmd: &str, key: &str, val: Option<&str>) -> String {
+    let at = cmd.find(key).expect("token in cmdline.cfg");
+    let end = at + cmd[at..].find(|c| c == ' ' || c == '\'').unwrap();
+    match val {
+        Some(v) => format!("{}{key}{v}{}", &cmd[..at], &cmd[end..]),
+        None => format!("{}{}", &cmd[..at - 1], &cmd[end..]),
+    }
+}
+
+/// Boot with the current base_cmd and expect init to refuse (power off before "ready"); the VM must stop by itself.
+fn refused(t: &mut T, extra: &str) -> Res<()> {
+    t.quiet = true;
+    let booted = t.boot_vm(extra).is_ok();
+    t.quiet = false;
+    if booted {
+        return Err(t.fail("init booted although it had to refuse"));
+    }
+    for _ in 0..50 {
+        if t.qemu.as_mut().unwrap().try_wait()?.is_some() {
+            t.qemu = None;
+            return Ok(());
+        }
+        sleep(Duration::from_millis(200));
+    }
+    Err(t.fail("init did not power off"))
+}
+
+/// Anti-rollback (nos.epoch= on the signed cmdline vs /var/lib/nos/epoch). Run on the persisted disk, after the data boots.
+fn epoch_boots(t: &mut T) -> Res<()> {
+    let good = t.base_cmd.clone();
+    let n: u64 = good.split("nos.epoch=").nth(1).and_then(|x| x.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()).ok_or("no nos.epoch= in cmdline.cfg")?;
+    println!("== boot: epoch raised to {}", n + 1);
+    t.base_cmd = cmd_tok(&good, "nos.epoch=", Some(&(n + 1).to_string()));
+    t.boot_vm("")?;
+    if !t.serial().contains(&format!("nos-init: epoch {} (stored {n})", n + 1)) {
+        return Err(t.fail("init did not report the raised epoch"));
+    }
+    pass("a higher epoch boots (and is stored)");
+    t.poweroff()?;
+    println!("== boot: epoch back to {n}");
+    t.base_cmd = good.clone();
+    refused(t, "")?;
+    if !t.serial().contains(&format!("nos-init: epoch {n} < {}, refusing", n + 1)) || t.serial().contains("nos-init: ready") {
+        return Err(t.fail("an older epoch was not refused"));
+    }
+    pass("an older release (lower epoch) is refused: init powers off");
+    println!("== boot: no nos.epoch= on the cmdline");
+    t.base_cmd = cmd_tok(&good, "nos.epoch=", None);
+    refused(t, "")?;
+    if !t.serial().contains("nos-init: epoch: no valid nos.epoch=") {
+        return Err(t.fail("a cmdline without nos.epoch= was not refused"));
+    }
+    pass("a missing nos.epoch= is refused");
+    println!("== boot: no nos.data= on the cmdline");
+    t.base_cmd = cmd_tok(&good, "nos.data=", None);
+    t.boot_vm("")?;
+    let s = t.serial();
+    if !s.contains("nos-init: epoch not enforced") || s.contains("nos-init: data partition") {
+        return Err(t.fail("a cmdline without nos.data= did not boot unchecked"));
+    }
+    pass("no nos.data=: boots without persistence, \"epoch not enforced\"");
+    t.poweroff()?;
+    t.base_cmd = good;
+    Ok(())
+}
+
 /// A second disk carries a partition named nos-data (old init mounted the first such name it found). Boot with it attached: init must still take
 /// ours (vda3, the PARTUUID of the signed cmdline); then point nos.data= at the hostile disk's PARTUUID (a signed edit): not on the root's disk, so
 /// nothing may be mounted on /var/lib/nos.
@@ -484,14 +552,13 @@ fn data_boots(t: &mut T) -> Res<()> {
     let good = t.base_cmd.clone();
     let at = good.find("nos.data=PARTUUID=").ok_or("no nos.data= in cmdline.cfg")? + 18;
     t.base_cmd = format!("{}{HOSTILE}{}", &good[..at], &good[at + 36..]); // a signed edit of the value itself
-    t.boot_vm("")?;
+    refused(t, "")?;
     t.base_cmd = good;
     let s = t.serial();
-    if !s.contains("nos-init: no data partition") || s.contains("mount /var/lib/nos") || s.contains("data partition vd") {
-        return Err(t.fail("init mounted a data partition that is not on the root's disk"));
+    if !s.contains("nos-init: no data partition (PARTUUID=") || !s.contains("nos-init: epoch: the data partition named by nos.data= is not mounted, refusing") || s.contains("mount /var/lib/nos") || s.contains("data partition vd") {
+        return Err(t.fail("init mounted a data partition that is not on the root's disk (or did not refuse to boot)"));
     }
-    pass("a data partition on another disk than the root is refused: nothing mounted, /var/lib/nos stays on the read-only root");
-    t.poweroff()?;
+    pass("a data partition on another disk than the root is refused: nothing mounted, and init powers off (the epoch cannot be checked)");
     t.hostile = None;
     Ok(())
 }

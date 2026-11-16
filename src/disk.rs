@@ -153,7 +153,8 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Op
     let (esp_u, sys_u) = (uuid(0x01), uuid(0x02));
     let table = format!("system,,,ro,0 {} verity 1 PARTUUID={sys_u} PARTUUID={sys_u} {BLK} {BLK} {nblocks} {nblocks} sha256 {rh} {SALT}", sysimg.len() / 512);
     let data_u = uuid(0x03); // the data partition's PARTUUID (sgdisk below): init mounts exactly this one, from the signed cmdline
-    let cmdline = format!("set extra='root=/dev/dm-0 ro rootfstype=ext4 rootwait ima_appraise=enforce dm-mod.waitfor=PARTUUID={sys_u} nos.data=PARTUUID={data_u}'\nset dmarg='dm-mod.create={table}'\n");
+    let epoch_n = resolve_epoch(Path::new("image/epoch"), release.then(|| Path::new(keys).join("local/epoch")).as_deref())?;
+    let cmdline = format!("set extra='root=/dev/dm-0 ro rootfstype=ext4 rootwait ima_appraise=enforce dm-mod.waitfor=PARTUUID={sys_u} nos.data=PARTUUID={data_u} nos.epoch={epoch_n}'\nset dmarg='dm-mod.create={table}'\n");
 
     ui::begin("disk: ESP and GPT");
     let esp = dir.join("esp.img");
@@ -215,6 +216,55 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Op
     Ok(())
 }
 
+/// The anti-rollback epoch (nos.epoch= on the signed cmdline; init refuses a lower one than it has stored). `file` is the committed `image/epoch`,
+/// bumped by hand per security release. Dev (`record` None): the file as it is, never touched. Release: `record` (<creds>/local/epoch) holds the last
+/// epoch released with these keys; lower than it is refused (a downgrade), equal is a rebuild (reproducible), higher is used and recorded.
+fn resolve_epoch(file: &Path, record: Option<&Path>) -> Res<u64> {
+    let n: u64 = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?.trim().parse().map_err(|_| format!("{}: not an integer", file.display()))?;
+    let Some(rec) = record else { return Ok(n) };
+    if let Ok(t) = fs::read_to_string(rec) {
+        let last: u64 = t.trim().parse().map_err(|_| format!("{}: not an integer", rec.display()))?;
+        if n < last {
+            return Err(format!("--release: {} is {n}, below the last released epoch {last} ({}): a downgrade; bump it by hand", file.display(), rec.display()).into());
+        }
+        if n == last {
+            ui::note(&format!("epoch unchanged since the last release ({n}): bump {} if this release is security-relevant", file.display()));
+            return Ok(n);
+        }
+    }
+    fs::write(rec, format!("{n}\n"))?;
+    Ok(n)
+}
+
 fn sbom_sha(p: &Path) -> Res<String> {
     crate::sbom::sha256_file(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn epoch_rules() {
+        let d = std::env::temp_dir().join(format!("nos-epoch-test-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let (f, r) = (d.join("epoch"), d.join("record"));
+        let _ = fs::remove_file(&r);
+        fs::write(&f, "5\n").unwrap();
+        assert_eq!(resolve_epoch(&f, None).unwrap(), 5);
+        assert!(!r.exists(), "dev never writes the record");
+        assert_eq!(resolve_epoch(&f, Some(&r)).unwrap(), 5);
+        assert_eq!(fs::read_to_string(&r).unwrap().trim(), "5", "first release records");
+        assert_eq!(resolve_epoch(&f, Some(&r)).unwrap(), 5, "rebuild reuses");
+        fs::write(&f, "6\n").unwrap();
+        assert_eq!(resolve_epoch(&f, Some(&r)).unwrap(), 6);
+        assert_eq!(fs::read_to_string(&r).unwrap().trim(), "6");
+        fs::write(&f, "4\n").unwrap();
+        assert!(resolve_epoch(&f, Some(&r)).is_err(), "downgrade refused");
+        assert_eq!(resolve_epoch(&f, None).unwrap(), 4, "dev ignores the record");
+        assert_eq!(fs::read_to_string(&f).unwrap().trim(), "4", "release never writes image/epoch");
+        fs::write(&f, "x").unwrap();
+        assert!(resolve_epoch(&f, None).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
 }
