@@ -20,13 +20,25 @@ fn docker(mounts: &[(&Path, &str)], argv: &[&str]) -> Res<()> {
 }
 
 /// The tools image (built once, cached by docker) and the key pair; returns the key directory.
-pub fn keys(sign_home: &Path) -> Res<PathBuf> {
+pub fn keys(sign_home: &Path, release: bool) -> Res<PathBuf> {
     let o = Command::new("docker").args(["build", "-q", "-f", "docker/sbtools.Dockerfile", "-t", IMAGE, "docker"]).stdout(Stdio::null()).output()?;
     if !o.status.success() {
         return Err(format!("docker build sbtools: {}", String::from_utf8_lossy(&o.stderr)).into());
     }
     let dir = sign_home.join("sb");
     if !dir.join("sb.crt").exists() {
+        if release {
+            return Err(format!("--release: {}/sb.crt missing; release keys are never created by a build", dir.display()).into());
+        }
+        create(sign_home)?;
+    }
+    Ok(dir)
+}
+
+/// The Secure Boot key pair under `<sign_home>/sb`.
+pub fn create(sign_home: &Path) -> Res<()> {
+    let dir = sign_home.join("sb");
+    {
         fs::create_dir_all(&dir)?;
         let h = |p: &str| dir.join(p).to_string_lossy().into_owned();
         let o = Command::new("openssl").args(["req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", "36500", "-sha256", "-subj", "/CN=nos-os Secure Boot",
@@ -36,7 +48,7 @@ pub fn keys(sign_home: &Path) -> Res<PathBuf> {
         }
         fs::set_permissions(dir.join("sb.key"), std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     }
-    Ok(dir)
+    Ok(())
 }
 
 /// Replaces `file` with its Authenticode-signed version.

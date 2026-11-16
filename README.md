@@ -25,6 +25,7 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 | NOS users over ssh: Linux-PAM, `pam_nos.so`, `nos-sshd` in a VRF, per-role uids, nscd for musl | Done on NOS images: no bash, no root ssh; `boot-test --nos` logs in as `admin` over ssh |
 | Rust 1.99.0 (rustc, cargo; musl-hosted) in the build image, bootstrapped from source via mrustc | Done (`nos-build rust`, docs/rust.md); not in the runtime image |
 | NOS daemons and `nos` shell on the image (musl, shared objects) | Done: watchdog with per-role uids, `nos` on serial and ssh; `nos-restd` (REST API) runs too, on the system allocator |
+| Release builds | Done: `nos-build keygen --release --creds <dir>`, then `kernel\|grub\|boot\|disk --release --creds <dir>` (+ `--nos`): release keys only (`KIND` marker), never created by a build, NOS-only tree enforced; [docs/disk.md](docs/disk.md) |
 | Upstream signature checks | Done: 41 of 47 SBOM components verified against pinned keys (`sbom/keys/`), 6 unsigned upstream and listed (`nos-build verify-sbom`) |
 
 ## How it fits together

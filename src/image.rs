@@ -122,15 +122,15 @@ pub fn all(out: &str, base: Option<&str>, suite: Option<&str>, creds: &str) -> R
     buildenv::build(&buildenv::Opts { image: "nos-os-builder".into(), toolchain: format!("{out}/toolchain.tar.zst"), out: out.into(), boot: None, only: vec![] })?;
     buildenv_b(out, &bout)?;
     image(out, &bout)?;
-    boot(out, creds)?;
-    disk::build(out, creds, None, creds, None)
+    boot(out, creds, false)?;
+    disk::build(out, creds, None, creds, None, false)
 }
 
 /// kernel + GRUB + checksums, in <out>/boot.
-pub fn boot(out: &str, creds: &str) -> Res<()> {
+pub fn boot(out: &str, creds: &str, release: bool) -> Res<()> {
     let d = format!("{out}/boot");
-    boot::kernel(&d, creds)?;
-    boot::grub(&d, creds)?;
+    boot::kernel(&d, creds, release)?;
+    boot::grub(&d, creds, release)?;
     boot_sums(&d)
 }
 

@@ -16,12 +16,21 @@ fn sha_line(p: &Path) -> Res<String> {
     Ok(format!("{}  {}", sbom::sha256_file(p)?, p.file_name().unwrap().to_string_lossy()))
 }
 
-fn randstruct_seed(creds: &str) -> Res<String> {
-    use std::io::Read;
+fn randstruct_seed(creds: &str, release: bool) -> Res<String> {
     let path = format!("{creds}/local/randstruct.seed");
     if let Ok(v) = fs::read_to_string(&path) {
         return Ok(v);
     }
+    if release {
+        return Err(format!("--release: {path} missing; release keys are never created by a build (nos-build keygen --release)").into());
+    }
+    new_seed(creds)
+}
+
+/// A fresh secret seed in `<creds>/local/randstruct.seed` (0600).
+pub fn new_seed(creds: &str) -> Res<String> {
+    use std::io::Read;
+    let path = format!("{creds}/local/randstruct.seed");
     let mut b = [0u8; 32];
     fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
     let hex: String = b.iter().map(|x| format!("{x:02x}")).collect::<String>() + "\n";
@@ -31,11 +40,11 @@ fn randstruct_seed(creds: &str) -> Res<String> {
     Ok(hex)
 }
 
-pub fn kernel(out: &str, creds: &str) -> Res<()> {
+pub fn kernel(out: &str, creds: &str, release: bool) -> Res<()> {
     crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
         let tarball = sbom::tarball("sbom/toolchain.cdx.json", "linux")?;
     fs::create_dir_all(out)?;
-    let keydir = crate::sign::keys(creds)?.join("pub").to_string_lossy().into_owned();
+    let keydir = crate::sign::keys(creds, release)?.join("pub").to_string_lossy().into_owned();
     let mut s = Session::start(IMAGE, &[(".", "/src", true), ("cache", "/cache", true), (keydir.as_str(), "/sign", true)])?;
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
     // Reproducibility: fixed path, user, host, time (no wall clock or builder name in the image).
@@ -51,7 +60,7 @@ pub fn kernel(out: &str, creds: &str) -> Res<()> {
     // RANDSTRUCT's seed comes from /dev/urandom, so every build would differ. The first build generates a secret seed under <creds>/local/
     // (gitignored, like the other credentials) and later builds reuse it: reproducible with the same creds dir, a different layout per creds dir.
     // Delete the file to re-roll. Anyone holding the seed can compute the layout, so keep it out of git and out of the image.
-    let seed = randstruct_seed(creds)?;
+    let seed = randstruct_seed(creds, release)?;
     s.write_file("/build/linux/scripts/gen-randstruct-seed.sh", &format!("#!/bin/sh\nSEED={}\necho \"$SEED\" > \"$1\"\nHASH=$(echo -n \"$SEED\" | sha256sum | cut -d\" \" -f1)\necho \"#define RANDSTRUCT_HASHED_SEED \\\"$HASH\\\"\" > \"$2\"\n", seed.trim()), "755")?;
     s.cwd = "/build/linux".into();
     s.run(&["make", "-s", "tinyconfig"])?;
@@ -107,11 +116,11 @@ pub fn kernel(out: &str, creds: &str) -> Res<()> {
     Ok(())
 }
 
-pub fn grub(out: &str, creds: &str) -> Res<()> {
+pub fn grub(out: &str, creds: &str, release: bool) -> Res<()> {
     crate::fetch::fetch("sbom/boot.cdx.json", "cache")?;
         let tarball = sbom::tarball("sbom/boot.cdx.json", "grub")?;
     fs::create_dir_all(out)?;
-    let key = crate::sign::keys(creds)?; // the public key is embedded: GRUB refuses anything not signed by it
+    let key = crate::sign::keys(creds, release)?; // the public key is embedded: GRUB refuses anything not signed by it
     let keydir = key.join("pub").to_string_lossy().into_owned();
     let mut s = Session::start(IMAGE, &[(".", "/src", true), ("cache", "/cache", true), (keydir.as_str(), "/sign", true)])?;
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
@@ -208,12 +217,12 @@ fn openssh(s: &mut Session, dest: &str, pam: Option<&str>) -> Res<()> {
 /// The rootfs content as a list of dir/file/slink lines (the source of the disk image's root tree; devtmpfs provides the device nodes). Credentials are build inputs, never in git:
 /// <creds>/authorized_keys (public keys) and optional <creds>/root.hash (sha512-crypt). Default is image/ (empty keys, root locked).
 /// `nos`: a `nos-build nos --dynamic` release dir; its daemons and exactly the shared objects they need go into the image, and init gets -DNOS.
-pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<(Session, String, Vec<String>)> {
+pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str, release: bool) -> Res<(Session, String, Vec<String>)> {
     crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
     crate::fetch::fetch("sbom/rootfs.cdx.json", "cache")?;
     fs::create_dir_all(out)?;
     let nos_host = nos.map(|d| fs::canonicalize(d).map(|p| p.to_string_lossy().into_owned())).transpose().map_err(|e| format!("NOS build dir (run nos-build nos --dynamic): {e}"))?;
-    let keydir = crate::sign::keys(keys)?.join("pub").to_string_lossy().into_owned();
+    let keydir = crate::sign::keys(keys, release)?.join("pub").to_string_lossy().into_owned();
     let mut mounts = vec![(".", "/src", true), ("cache", "/cache", true), (keydir.as_str(), "/sign", true)];
     if let Some(n) = &nos_host {
         mounts.push((n.as_str(), "/nos-bin", true));
@@ -245,7 +254,7 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<(Sess
     }
     let roothash = if roothash.is_empty() || nos.is_some() { "!" } else { &roothash };
     s.write_file(&format!("{w}/shadow"), &format!("root:{roothash}:20000:0:99999:7:::\nsshd:!:20000:0:99999:7:::\n"), "600")?;
-    s.write_file(&format!("{w}/authorized_keys"), &fs::read_to_string(format!("{creds}/authorized_keys"))?, "600")?;
+    s.write_file(&format!("{w}/authorized_keys"), &if nos.is_some() { fs::read_to_string(format!("{creds}/authorized_keys")).unwrap_or_default() } else { fs::read_to_string(format!("{creds}/authorized_keys"))? }, "600")?; // NOS images ship no root ssh keys, so a release creds dir needs none
     let pam = if nos.is_some() {
         crate::ui::begin("rootfs: linux-pam");
         linux_pam(&mut s, "/build/pam-src", &format!("{w}/pam"))?;
@@ -312,7 +321,46 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<(Sess
             l.push(format!("file /etc/{f} /src/image/etc/{f} 0644 0 0"));
         }
     }
+    if release {
+        release_check(&l, nos.is_some(), roothash)?;
+    }
     Ok((s, epoch, l))
+}
+
+/// A release tree must be a NOS image: no bring-up shell, no root ssh, no root password, init built with -DNOS (only `nos.is_some()` adds that flag).
+fn release_check(l: &[String], init_nos: bool, roothash: &str) -> Res<()> {
+    let mut bad = vec![];
+    if !init_nos {
+        bad.push("init not built with -DNOS (--nos missing)".to_string());
+    }
+    if roothash != "!" {
+        bad.push("root has a password hash".into());
+    }
+    for e in l {
+        let p = e.split(' ').nth(1).unwrap_or("");
+        if ["/bin/bash", "/bin/sh", "/usr/bin/ssh-keygen", "/etc/ssh/sshd_config"].contains(&p) || p.starts_with("/root/.ssh/") {
+            bad.push(format!("bring-up entry {p}"));
+        }
+    }
+    if bad.is_empty() { Ok(()) } else { Err(format!("--release refused: {}", bad.join(", ")).into()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_check_trips() {
+        let ok = vec!["dir /root/.ssh 0700 0 0".to_string(), "file /sbin/init /x 0755 0 0".into()];
+        assert!(release_check(&ok, true, "!").is_ok());
+        assert!(release_check(&ok, false, "!").is_err());
+        assert!(release_check(&ok, true, "$6$x").is_err());
+        for p in ["/bin/bash", "/bin/sh", "/usr/bin/ssh-keygen", "/etc/ssh/sshd_config", "/root/.ssh/authorized_keys"] {
+            let mut l = ok.clone();
+            l.push(format!("file {p} /x 0755 0 0"));
+            assert!(release_check(&l, true, "!").is_err(), "{p}");
+        }
+    }
 }
 
 /// Kernel host tools (kconfig, objtool, sign-file) build inside the shipped image, offline: proves flex, bison, bc, perl, openssl, libelf

@@ -7,6 +7,7 @@
 - `boot/grub.cfg`: serial console, no timeout, finds `/bzImage` on the ESP, boots it with `console=ttyS0,115200n8 panic=-1` plus `$extra` from an optional `/cmdline.cfg` on the ESP (used by the boot test for `nos.ip=`). It sets `check_signatures=enforce`: `cmdline.cfg` and `bzImage` need a detached `.sig` from the key embedded in `grubx64.efi` (`--pubkey`; modules `pgp gcry_rsa gcry_sha256`). The key is RSA-3072 made by the host's gpg on first use under `<creds>/local/sign/` (gitignored; keep it out of images and git), signing time fixed so signatures reproduce. With Secure Boot the firmware authenticates `grubx64.efi` (and the kernel); see `docs/disk.md`. Built with `grub-mkimage --disable-shim-lock` (no shim here). After `boot` GRUB halts instead of falling to a prompt.
 - The memdisk tar is built with fixed metadata (grub-mkstandalone would use current mtimes).
 - Build notes: `configure` demands Python but only `gentpl.py` uses it, so `PYTHON=true` (a makefile regeneration would fail loudly); `grub-core/extra_deps.lst` (normally written by upstream autogen) is created by hand; build-time helpers need `BUILD_LDFLAGS=--static`.
+- Key kinds: `<creds>/local/sign/KIND` marks the keys `dev` (default, made on first use) or `release` (`nos-build keygen --release`, used only with `--release`); see the Release builds section of `docs/disk.md`.
 
 ## Checked
 - `bzImage` and `grubx64.efi` are PE32+ x86_64 EFI applications with no builder paths. They are byte-identical across rebuilds and across the bookworm and trixie buildenv chains.

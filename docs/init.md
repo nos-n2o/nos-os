@@ -6,6 +6,7 @@ PID 1 in about 190 lines of C, built static with the toolchain (`nos-build disk`
 - Mounts `/proc /sys /dev` (devtmpfs) `/dev/pts /run /tmp`; brings `lo` up.
 - Optional network: `nos.ip=A.B.C.D/N` (and `nos.if=`, default `eth0`) on the kernel command line sets one IPv4 address with ioctls. Absent means no network at all (default). NOS will configure addressing later.
 - NOS images (`-DNOS`) also run `/usr/sbin/nscd` (uid 101, `init/nscd.c`: musl has no NSS, this serves the NOS users written by nos-configd) and start `nos-watchdogd --child-gid 100`; init creates `/run/nos` (1770), `/run/nos-users` and `/run/nscd`.
+- A `--release` disk always has init built with `-DNOS` (no service table, no shell login); `boot::stage()` fails the build otherwise.
 - Runs a **compile-time service table**: (default image only: NOS images have none of these) a oneshot `ssh-keygen` (per-boot ed25519 host key into tmpfs, so no key is baked into the image), `sshd -D -e` respawned, and `LOGIN_PROG` respawned on `/dev/ttyS0` with its own session and controlling tty. A service whose binary is missing is skipped with a log line.
 - Reaps children; respawns with a 1 s backoff.
 - Signals: `SIGTERM`/`SIGINT` (ctrl-alt-del) reboot, `SIGUSR1` halt, `SIGUSR2` poweroff. Each sends SIGTERM to all, waits about 3 s, SIGKILL, `sync`, `reboot(2)`.
