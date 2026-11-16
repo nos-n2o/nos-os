@@ -251,6 +251,8 @@ impl T {
 }
 
 /// `boot_dir` holds bzImage and grubx64.efi.
+const SYSCTLS: usize = 18; // rows of the table in init/init.c
+
 pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     let dir = std::env::temp_dir().join(format!("nos-boot-test-{}", std::process::id()));
     fs::create_dir_all(dir.join("creds"))?;
@@ -339,6 +341,18 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
             return Err(t.fail(&format!("kernel hardening not as configured: {h}")));
         }
         pass("kernel lockdown is confidentiality, Yama is on, no /proc/self/smaps, /proc/kcore, /proc/kallsyms");
+    }
+    {
+        // init's sysctl table (init/init.c), read back from the live kernel
+        let want = [("kernel/kptr_restrict", "2"), ("kernel/perf_event_paranoid", "2"), ("kernel/yama/ptrace_scope", "3"), ("fs/protected_regular", "2"), ("net/ipv4/conf/all/accept_redirects", "0")];
+        let cmd: String = want.iter().map(|(k, _)| format!("read -r v < /proc/sys/{k}; echo SC-{k}-$v; ")).collect();
+        let (_, o) = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some(&cmd), &[]);
+        for (k, v) in want {
+            if !o.lines().any(|l| l.trim() == format!("SC-{k}-{v}")) {
+                return Err(t.fail(&format!("sysctl {k} is not {v}: {o}")));
+            }
+        }
+        pass("init's sysctls are in effect (kptr_restrict, perf_event_paranoid, ptrace_scope, protected_regular, accept_redirects)");
     }
     if t.pw("testpw") != "PW-42" {
         return Err(t.fail("ssh password login failed"));
@@ -455,6 +469,10 @@ fn nos_boots(t: &mut T) -> Res<()> {
         return Err(t.fail("nos did not present a login prompt on the serial console"));
     }
     pass("serial console runs `nos` as the login program (no shell)");
+    if !t.serial().contains(&format!("nos-init: sysctl: {SYSCTLS} set")) {
+        return Err(t.fail("init did not report its sysctls")); // init has no other output channel
+    }
+    pass("init set all its sysctls");
     let s = t.serial();
     if !(s.contains("nos-init: mount / ext4 ro,") && s.contains("nos-init: mount /var/lib/nos ext4 rw,") && s.lines().any(|l| l.contains("mount /var/lib/nos") && l.contains("noexec") && l.contains("nosuid"))) {
         return Err(t.fail("unexpected mounts"));

@@ -13,6 +13,25 @@ PID 1 in about 190 lines of C, built static with the toolchain (`nos-build disk`
 ## Not done on purpose
 - No dependency graph, config parser, cgroups, udev, log daemon (services write to the console), or readiness protocol.
 
+## Sysctls
+- `sysctls_set()` runs right after the `/proc` mount, before IMA, mounts and services, so nothing runs under the defaults. Keys are `a.b.c` and become `/proc/sys/a/b/c`; every value is written with a trailing newline.
+- A failed write logs `nos-init: sysctl <key>: <error>`, syncs and powers off (like the IMA policy). The table therefore lists only keys that exist in this kernel; adding a row means checking the kernel config has the knob, then raising `SYSCTLS` in `src/bootest.rs`.
+- On success init logs `nos-init: sysctl: N set` (the NOS image has no shell: `boot-test --nos` asserts this line; the default image reads six values back over ssh). It also sets `RLIMIT_CORE=0` for itself and all children.
+
+| Key | Value | Why |
+|---|---|---|
+| `kernel.kptr_restrict` | 2 | no kernel pointers in `/proc`, even for root |
+| `kernel.perf_event_paranoid` | 2 | upstream maximum (3 is a Debian patch and would be EINVAL); `PERF_EVENTS` cannot be built out on x86 |
+| `kernel.yama.ptrace_scope` | 3 | no ptrace, until reboot |
+| `fs.protected_symlinks`, `fs.protected_hardlinks` | 1 | link TOCTOU in sticky dirs |
+| `fs.protected_fifos`, `fs.protected_regular` | 2 | same for fifos and regular files in sticky dirs |
+| `vm.mmap_min_addr` | 65536 | NULL-deref exploits; same as the compiled default, explicit here |
+| `net.ipv4.conf.{all,default}.{accept_redirects,send_redirects,accept_source_route}` | 0 | no ICMP redirect or source-route routing manipulation |
+| `net.ipv6.conf.{all,default}.{accept_redirects,accept_source_route}` | 0 | same for IPv6 |
+
+- Absent on purpose (the knob does not exist because the feature is built out; `COREDUMP` is in `kernel/forbidden.txt`): `kernel.core_pattern`, `fs.suid_dumpable` (no `COREDUMP`: no core dumps at all), `kernel.kexec_load_disabled` (no `KEXEC`), `dev.tty.ldisc_autoload` (no modules), `vm.memfd_noexec` (needs `PID_NS`, so `NAMESPACES`, which is off).
+- Left to NOS: `net.ipv4.ip_forward`, `rp_filter`, `log_martians` (routing policy).
+
 ## Serial console
 - GRUB uses the serial port, the kernel boots with `console=ttyS0,115200n8`, and init starts the login program on `ttyS0`.
 - **Bring-up login program is bash with no authentication on the serial console** (the physical console is the trust boundary). Change `LOGIN_PROG` in `init.c` to `nos` once it runs here; `nos` authenticates itself.
