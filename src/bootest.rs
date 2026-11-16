@@ -23,6 +23,7 @@ struct T {
     stale_sig: bool, // boot_vm leaves cmdline.cfg.sig as it is (invalid after the edit)
     base_cmd: String,
     nos: bool, // serial login is `nos`, not bash
+    hostile: Option<PathBuf>, // a second disk with a partition named nos-data (not ours): init must never mount it
     nic2: bool, // a second NIC (eth1, 10.0.3.0/24) whose port 22 is forwarded to `port2`: where nos-sshd listens
     dir: PathBuf,
     port: String,
@@ -215,6 +216,7 @@ impl T {
             .args(["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on", "-enable-kvm", "-cpu", "host", "-m", "512", "-display", "none", "-no-reboot"])
             .args(["-drive", &format!("if=pflash,format=raw,readonly=on,file={OVMF}"), "-drive", &format!("if=pflash,format=raw,file={}", p("vars.fd"))])
             .args(["-drive", &format!("if=none,id=d0,format=raw,file={disk}"), "-device", "virtio-blk-pci,drive=d0"])
+            .args(self.hostile.iter().flat_map(|h| ["-drive".to_string(), format!("if=none,id=d1,format=raw,file={}", h.display()), "-device".into(), "virtio-blk-pci,drive=d1".into()]))
             .args(["-netdev", &format!("user,id=n0,hostfwd=tcp:127.0.0.1:{}-:22", self.port), "-device", "virtio-net-pci,netdev=n0", "-device", "virtio-rng-pci"])
             .args(if self.nic2 { vec!["-netdev".to_string(), format!("user,id=n1,net=10.0.3.0/24,hostfwd=tcp:127.0.0.1:{}-:22", self.port2()), "-device".into(), "virtio-net-pci,netdev=n1".into()] } else { vec![] })
             .args(["-chardev", &format!("socket,id=s0,path={},server=on,wait=off,logfile={}", p("ser.sock"), p("serial.log")), "-serial", "chardev:s0"])
@@ -265,6 +267,7 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         port: std::env::var("SSHPORT").unwrap_or_else(|_| "2222".into()),
         qemu: None,
         nos: nos.is_some(),
+        hostile: None,
         nic2: false,
         dir,
     };
@@ -388,6 +391,7 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         t.poweroff()?;
         pass("poweroff stops the VM");
         }
+        data_boots(&mut t)?;
         // GRUB: a cmdline.cfg edit whose signature no longer matches (here: a different root hash would be the attack) must not boot
         println!("== boot 4: cmdline.cfg changed, signature stale");
         t.quiet = true;
@@ -455,6 +459,40 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         pass("an executable without an IMA signature is refused (Permission denied)");
     }
     println!("boot-test: OK");
+    Ok(())
+}
+
+/// A second disk carries a partition named nos-data (old init mounted the first such name it found). Boot with it attached: init must still take
+/// ours (vda3, the PARTUUID of the signed cmdline); then point nos.data= at the hostile disk's PARTUUID (a signed edit): not on the root's disk, so
+/// nothing may be mounted on /var/lib/nos.
+fn data_boots(t: &mut T) -> Res<()> {
+    const HOSTILE: &str = "deadbeef-0000-4000-8000-000000000001";
+    let img = t.dir.join("hostile.img");
+    fs::File::create(&img)?.set_len(64 << 20)?;
+    run(Command::new("sgdisk").args(["-o", "-n", "1:2048:+32M", "-t", "1:8300", "-c", "1:nos-data", "-u", &format!("1:{HOSTILE}")]).arg(&img))?;
+    run(Command::new("mke2fs").args(["-q", "-t", "ext4", "-E", "offset=1048576", "-L", "hostile"]).arg(&img).arg("32M"))?;
+    t.hostile = Some(img);
+    println!("== boot: a second disk with a partition named nos-data");
+    t.boot_vm("")?;
+    let s = t.serial();
+    if !s.contains("nos-init: data partition vda3") || !s.contains("nos-init: mount /var/lib/nos ext4 rw,") {
+        return Err(t.fail("init did not mount its own data partition (vda3) with a hostile nos-data present"));
+    }
+    pass("a second disk's partition named nos-data is ignored: the data partition is the signed cmdline's PARTUUID");
+    t.poweroff()?;
+    println!("== boot: nos.data= names a partition of the other disk");
+    let good = t.base_cmd.clone();
+    let at = good.find("nos.data=PARTUUID=").ok_or("no nos.data= in cmdline.cfg")? + 18;
+    t.base_cmd = format!("{}{HOSTILE}{}", &good[..at], &good[at + 36..]); // a signed edit of the value itself
+    t.boot_vm("")?;
+    t.base_cmd = good;
+    let s = t.serial();
+    if !s.contains("nos-init: no data partition") || s.contains("mount /var/lib/nos") || s.contains("data partition vd") {
+        return Err(t.fail("init mounted a data partition that is not on the root's disk"));
+    }
+    pass("a data partition on another disk than the root is refused: nothing mounted, /var/lib/nos stays on the read-only root");
+    t.poweroff()?;
+    t.hostile = None;
     Ok(())
 }
 
