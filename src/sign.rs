@@ -2,7 +2,7 @@
 //! detached `.sig`. The key lives in `<creds>/local/sign/` (gitignored, never in an image) and is created on first use; RSA because GRUB's pgp module has no EdDSA.
 //! Signatures are RSA PKCS#1 v1.5 with a fixed signing time, so the same inputs sign to the same bytes.
 use crate::sbom::Res;
-use std::{fs, path::{Path, PathBuf}, process::Command, sync::atomic::{AtomicBool, Ordering}};
+use std::{fs, path::{Path, PathBuf}, process::Command};
 
 /// Same as SOURCE_DATE_EPOCH in docker/buildenv.Dockerfile: the key's creation time and every signing time (a signing time before the key's would be refused).
 const EPOCH: &str = "1700000000";
@@ -12,16 +12,7 @@ fn gpg(home: &Path, args: &[&str]) -> Res<()> {
     if o.status.success() { Ok(()) } else { Err(format!("gpg {args:?}: {}", String::from_utf8_lossy(&o.stderr)).into()) }
 }
 
-/// `--release` (set once by main): builds then use release keys only and never create any (see `keygen`).
-// ponytail: process-global instead of a parameter through every key/keys/sb/stage call; one build per process, so no ceiling short of library use.
-static RELEASE: AtomicBool = AtomicBool::new(false);
-pub fn set_release(b: bool) {
-    RELEASE.store(b, Ordering::Relaxed);
-}
-pub fn release() -> bool {
-    RELEASE.load(Ordering::Relaxed)
-}
-
+/// `release` (`--release`) in the functions below: use release keys only and never create any (see `keygen`).
 /// `<home>/KIND`: `dev` or `release`. Host-side only, never in an image. A missing marker (older creds dirs) means dev.
 pub fn require_kind(home: &Path, release: bool) -> Res<()> {
     let kind = fs::read_to_string(home.join("KIND")).map(|k| k.trim().to_string()).unwrap_or_else(|_| "dev".into());
@@ -42,16 +33,16 @@ pub fn release_creds(creds: Option<&str>) -> Res<()> {
 }
 
 /// The key directory (<creds>/local/sign), with `pub.gpg` (what GRUB trusts). Dev: created if missing (marker `dev`). Release: must exist, nothing is created.
-pub fn key(creds: &str) -> Res<PathBuf> {
+pub fn key(creds: &str, release: bool) -> Res<PathBuf> {
     let home = fs::canonicalize(creds)?.join("local/sign");
-    if release() {
+    if release {
         if !home.join("pub.gpg").exists() {
             return Err(format!("--release: no release keys in {}; make them with `nos-build keygen --release --creds {creds}`", home.display()).into());
         }
     } else if !home.join("pub.gpg").exists() {
         create_key(&home, "dev")?;
     }
-    require_kind(&home, release())?;
+    require_kind(&home, release)?;
     Ok(home)
 }
 
@@ -67,7 +58,6 @@ fn create_key(home: &Path, kind: &str) -> Res<()> {
 /// Refuses an existing `<dir>/local/sign`. Keep the dir offline / on an HSM-backed host: whoever holds it can sign images.
 pub fn keygen_release(creds: &str) -> Res<()> {
     release_creds(Some(creds))?;
-    set_release(false); // keygen is the one command allowed to create release keys; builds' no-create mode must not apply to it
     let local = Path::new(creds).join("local");
     if local.join("sign").exists() || local.join("randstruct.seed").exists() {
         return Err(format!("{}: release keys already exist (never overwritten)", local.display()).into());
@@ -75,7 +65,7 @@ pub fn keygen_release(creds: &str) -> Res<()> {
     fs::create_dir_all(&local)?;
     let home = fs::canonicalize(&local)?.join("sign");
     create_key(&home, "release")?;
-    ima_files(&home)?;
+    ima_files(&home, false)?;
     publish(&home)?;
     crate::sb::create(&home)?;
     crate::boot::new_seed(creds)?;
@@ -92,11 +82,11 @@ pub fn sign(home: &Path, file: &Path) -> Res<()> {
 
 /// The IMA key: `ima.key` (private, stays on the host), `ima.pem`/`ima.der` (cert signed by a throwaway CA, `ca.pem`). The kernel is built with the CA as a trusted key
 /// and the rootfs carries `ima.der`; IMA only accepts files whose `security.ima` xattr is a signature by it. Created with the boot key.
-fn ima_files(home: &Path) -> Res<()> {
+fn ima_files(home: &Path, release: bool) -> Res<()> {
     if home.join("ima.pem").exists() {
         return Ok(());
     }
-    if release() {
+    if release {
         return Err(format!("--release: {}/ima.pem missing; release keys are never created by a build", home.display()).into());
     }
     let h = |p: &str| home.join(p).to_string_lossy().into_owned();
@@ -120,9 +110,9 @@ fn ima_files(home: &Path) -> Res<()> {
 }
 
 /// Key dir with the boot (gpg) key and the IMA key.
-pub fn keys(creds: &str) -> Res<PathBuf> {
-    let home = key(creds)?;
-    ima_files(&home)?;
+pub fn keys(creds: &str, release: bool) -> Res<PathBuf> {
+    let home = key(creds, release)?;
+    ima_files(&home, release)?;
     publish(&home)?;
     Ok(home)
 }
@@ -187,9 +177,7 @@ mod tests {
     #[test]
     fn release_build_creates_nothing() {
         let d = tmp("nocreate");
-        set_release(true);
-        let r = key(&d.to_string_lossy());
-        set_release(false);
+        let r = key(&d.to_string_lossy(), true);
         assert!(r.is_err());
         assert!(fs::read_dir(&d).unwrap().next().is_none(), "release build must not create files");
         let _ = fs::remove_dir_all(&d);

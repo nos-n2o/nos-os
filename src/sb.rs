@@ -20,14 +20,14 @@ fn docker(mounts: &[(&Path, &str)], argv: &[&str]) -> Res<()> {
 }
 
 /// The tools image (built once, cached by docker) and the key pair; returns the key directory.
-pub fn keys(sign_home: &Path) -> Res<PathBuf> {
+pub fn keys(sign_home: &Path, release: bool) -> Res<PathBuf> {
     let o = Command::new("docker").args(["build", "-q", "-f", "docker/sbtools.Dockerfile", "-t", IMAGE, "docker"]).stdout(Stdio::null()).output()?;
     if !o.status.success() {
         return Err(format!("docker build sbtools: {}", String::from_utf8_lossy(&o.stderr)).into());
     }
     let dir = sign_home.join("sb");
     if !dir.join("sb.crt").exists() {
-        if crate::sign::release() {
+        if release {
             return Err(format!("--release: {}/sb.crt missing; release keys are never created by a build", dir.display()).into());
         }
         create(sign_home)?;

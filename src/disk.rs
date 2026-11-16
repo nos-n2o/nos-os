@@ -63,7 +63,7 @@ fn run(c: &mut Command) -> Res<()> {
 /// out: where the kernel and GRUB are (<out>/boot) and the image goes (<out>/disk/nos.img).
 /// `unsigned`: test hook, a path (relative, no leading /) left without an IMA signature.
 /// `keys`: the creds dir whose local/sign key GRUB was built with (nos-build boot); `creds`: ssh keys and root hash for the rootfs.
-pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Option<&str>) -> Res<()> {
+pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Option<&str>, release: bool) -> Res<()> {
     let boot_dir = Path::new(out).join("boot");
     for f in ["bzImage", "grubx64.efi"] {
         if !boot_dir.join(f).exists() {
@@ -72,7 +72,7 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Op
     }
     let dir = Path::new(out).join("disk");
     fs::create_dir_all(&dir)?;
-    let (s, epoch, l) = boot::stage(&dir.to_string_lossy(), creds, nos, keys)?;
+    let (s, epoch, l) = boot::stage(&dir.to_string_lossy(), creds, nos, keys, release)?;
 
     ui::begin("disk: root tree");
     let root = "/build/root";
@@ -112,7 +112,7 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Op
         }
     }
     ui::begin("disk: IMA signatures");
-    let keyhome = crate::sign::keys(keys)?;
+    let keyhome = crate::sign::keys(keys, release)?;
     let tmp = dir.join("ima-tmp");
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp)?;
@@ -166,7 +166,7 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Op
     }
     fs::write(stage.join("cmdline.cfg"), &cmdline)?;
     let key = keyhome.clone();
-    let sbdir = crate::sb::keys(&keyhome)?;
+    let sbdir = crate::sb::keys(&keyhome, release)?;
     // Firmware checks GRUB, and (GRUB 2.12 starts the kernel stub with LoadImage) the kernel, against the enrolled db. GRUB has no shim
     // (mkimage --disable-shim-lock); its own gpg check on the kernel and cmdline.cfg (below) stays on top, and covers cmdline.cfg, which firmware does not.
     for f in ["bzImage", "BOOTX64.EFI"] {

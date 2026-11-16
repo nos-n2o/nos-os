@@ -208,10 +208,10 @@ impl T {
         fs::write(d.join("cmdline.cfg"), cfg + "\n")?;
         run(Command::new("mcopy").args(["-o", "-i", &off, &p("cmdline.cfg"), "::/cmdline.cfg"]))?;
         if !self.stale_sig {
-            crate::sign::sign(&crate::sign::key(&self.keys)?, &d.join("cmdline.cfg"))?;
+            crate::sign::sign(&crate::sign::key(&self.keys, false)?, &d.join("cmdline.cfg"))?;
             run(Command::new("mcopy").args(["-o", "-i", &off, &p("cmdline.cfg.sig"), "::/cmdline.cfg.sig"]))?;
         }
-        crate::sb::enroll(&crate::sb::keys(&crate::sign::keys(&self.keys)?)?, Path::new(VARS), &d.join("vars.fd"))?;
+        crate::sb::enroll(&crate::sb::keys(&crate::sign::keys(&self.keys, false)?, false)?, Path::new(VARS), &d.join("vars.fd"))?;
         let q = Command::new("qemu-system-x86_64")
             .args(["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on", "-enable-kvm", "-cpu", "host", "-m", "512", "-display", "none", "-no-reboot"])
             .args(["-drive", &format!("if=pflash,format=raw,readonly=on,file={OVMF}"), "-drive", &format!("if=pflash,format=raw,file={}", p("vars.fd"))])
@@ -284,7 +284,7 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     for f in ["bzImage", "grubx64.efi"] {
         fs::copy(Path::new(boot_dir).join(f), o.join("boot").join(f))?;
     }
-    crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, None)?;
+    crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, None, false)?;
     t.disk = o.join("disk/nos.img");
 
     let mut hostkey = String::new();
@@ -450,7 +450,7 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         // IMA: a disk whose ssh-keygen lost its signature (still verity-valid, it is part of the image) must not run it
         println!("== boot 7: one executable without an IMA signature");
         let victim = if nos.is_some() { "usr/sbin/nscd" } else { "usr/bin/ssh-keygen" }; // an executable init starts
-        crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, Some(victim))?;
+        crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, Some(victim), false)?;
         let _ = fs::remove_file(t.dir.join("disk.img"));
         t.boot_vm("")?;
         if !t.waitfor(|l| l.contains(&format!("nos-init: exec /{victim}: Permission denied")), 20) {

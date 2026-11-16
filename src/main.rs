@@ -54,6 +54,7 @@ fn dispatch(a: &[String]) -> Res<()> {
     let nos_dir = a.iter().any(|x| x == "--nos").then(|| format!("{out}/nos/target-dyn/release"));
     let bout = opt(a, "--bout").map(String::from).unwrap_or(format!("{out}/passB"));
     let creds = opt(a, "--creds").unwrap_or("image");
+    let release = a.iter().any(|x| x == "--release");
     let (base, suite) = (opt(a, "--base"), opt(a, "--suite"));
     let boot_dir = format!("{out}/boot");
     if a.iter().any(|x| x == "--release") {
@@ -68,7 +69,6 @@ fn dispatch(a: &[String]) -> Res<()> {
         if cmd == "disk" && nos_dir.is_none() {
             return Err("disk --release needs --nos".into());
         }
-        sign::set_release(true);
     } else if a[0] == "keygen" {
         return Err("keygen needs --release (dev keys are made on first use)".into());
     }
@@ -103,10 +103,10 @@ fn dispatch(a: &[String]) -> Res<()> {
         }
         "buildenv-b" => image::buildenv_b(out, &bout),
         "image" => image::image(out, &bout),
-        "kernel" => boot::kernel(&boot_dir, creds),
-        "grub" => boot::grub(&boot_dir, creds),
-        "boot" => image::boot(out, creds),
-        "disk" => disk::build(out, creds, nos_dir.as_deref(), creds, None),
+        "kernel" => boot::kernel(&boot_dir, creds, release),
+        "grub" => boot::grub(&boot_dir, creds, release),
+        "boot" => image::boot(out, creds, release),
+        "disk" => disk::build(out, creds, nos_dir.as_deref(), creds, None, release),
         "boot-test" => bootest::run_test(&boot_dir, nos_dir.as_deref(), creds),
         "kernel-smoke" => boot::smoke(),
         "rust-smoke" => rust::smoke(out),
