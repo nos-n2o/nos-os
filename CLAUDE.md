@@ -24,6 +24,7 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 - Also done: disk image (verity root, persistent data, no initramfs) and GRUB signature enforcement (key under `<creds>/local/sign/`, gitignored).
 - Also done: ssh login of NOS users on NOS images (Linux-PAM + `pam_nos.so` + `nos-sshd`, per-role uids, an nscd for musl); NOS images have no bash and no root ssh (the default image keeps them for bring-up). `nos-restd` runs.
 - Also done: IMA per-binary signatures and Secure Boot (cert enrolled only in the QEMU test; real hardware enrollment is manual).
+- Also done: release builds (`nos-build keygen --release`, `--release` on kernel/grub/boot/disk): `KIND` marker in `<creds>/local/sign/` keeps release and dev keys apart, release builds never create keys, `boot::stage()` refuses a non-NOS tree (docs/disk.md).
 - Also done: upstream signature checks (issue #1; six components are unsigned upstream and listed).
 - Not done: installer.
 - `README.md` is the human-readable overview and must be updated whenever a layer, command, hash or decision changes; `docs/*.md` has one page per layer.

@@ -17,11 +17,20 @@ fn sha_line(p: &Path) -> Res<String> {
 }
 
 fn randstruct_seed(creds: &str) -> Res<String> {
-    use std::io::Read;
     let path = format!("{creds}/local/randstruct.seed");
     if let Ok(v) = fs::read_to_string(&path) {
         return Ok(v);
     }
+    if crate::sign::release() {
+        return Err(format!("--release: {path} missing; release keys are never created by a build (nos-build keygen --release)").into());
+    }
+    new_seed(creds)
+}
+
+/// A fresh secret seed in `<creds>/local/randstruct.seed` (0600).
+pub fn new_seed(creds: &str) -> Res<String> {
+    use std::io::Read;
+    let path = format!("{creds}/local/randstruct.seed");
     let mut b = [0u8; 32];
     fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
     let hex: String = b.iter().map(|x| format!("{x:02x}")).collect::<String>() + "\n";
@@ -245,7 +254,7 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<(Sess
     }
     let roothash = if roothash.is_empty() || nos.is_some() { "!" } else { &roothash };
     s.write_file(&format!("{w}/shadow"), &format!("root:{roothash}:20000:0:99999:7:::\nsshd:!:20000:0:99999:7:::\n"), "600")?;
-    s.write_file(&format!("{w}/authorized_keys"), &fs::read_to_string(format!("{creds}/authorized_keys"))?, "600")?;
+    s.write_file(&format!("{w}/authorized_keys"), &if nos.is_some() { fs::read_to_string(format!("{creds}/authorized_keys")).unwrap_or_default() } else { fs::read_to_string(format!("{creds}/authorized_keys"))? }, "600")?; // NOS images ship no root ssh keys, so a release creds dir needs none
     let pam = if nos.is_some() {
         crate::ui::begin("rootfs: linux-pam");
         linux_pam(&mut s, "/build/pam-src", &format!("{w}/pam"))?;
@@ -312,7 +321,46 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str) -> Res<(Sess
             l.push(format!("file /etc/{f} /src/image/etc/{f} 0644 0 0"));
         }
     }
+    if crate::sign::release() {
+        release_check(&l, nos.is_some(), roothash)?;
+    }
     Ok((s, epoch, l))
+}
+
+/// A release tree must be a NOS image: no bring-up shell, no root ssh, no root password, init built with -DNOS (only `nos.is_some()` adds that flag).
+fn release_check(l: &[String], init_nos: bool, roothash: &str) -> Res<()> {
+    let mut bad = vec![];
+    if !init_nos {
+        bad.push("init not built with -DNOS (--nos missing)".to_string());
+    }
+    if roothash != "!" {
+        bad.push("root has a password hash".into());
+    }
+    for e in l {
+        let p = e.split(' ').nth(1).unwrap_or("");
+        if ["/bin/bash", "/bin/sh", "/usr/bin/ssh-keygen", "/etc/ssh/sshd_config"].contains(&p) || p.starts_with("/root/.ssh/") {
+            bad.push(format!("bring-up entry {p}"));
+        }
+    }
+    if bad.is_empty() { Ok(()) } else { Err(format!("--release refused: {}", bad.join(", ")).into()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_check_trips() {
+        let ok = vec!["dir /root/.ssh 0700 0 0".to_string(), "file /sbin/init /x 0755 0 0".into()];
+        assert!(release_check(&ok, true, "!").is_ok());
+        assert!(release_check(&ok, false, "!").is_err());
+        assert!(release_check(&ok, true, "$6$x").is_err());
+        for p in ["/bin/bash", "/bin/sh", "/usr/bin/ssh-keygen", "/etc/ssh/sshd_config", "/root/.ssh/authorized_keys"] {
+            let mut l = ok.clone();
+            l.push(format!("file {p} /x 0755 0 0"));
+            assert!(release_check(&l, true, "!").is_err(), "{p}");
+        }
+    }
 }
 
 /// Kernel host tools (kconfig, objtool, sign-file) build inside the shipped image, offline: proves flex, bison, bc, perl, openssl, libelf

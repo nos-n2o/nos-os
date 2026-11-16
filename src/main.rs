@@ -29,6 +29,7 @@ const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the r
   kernel | grub [--out D] [--creds C]            offline in nos-os-buildenv, into <out>/boot (grub embeds the boot signing key)
   boot        [--out D] [--creds C]            kernel + grub + SHA256SUMS
   disk        [--out D] [--creds C] [--nos]   GPT disk image: signed ESP, dm-verity ext4 root, persistent ext4 data (needs boot first)
+  keygen      --release --creds C              make the release keys + RANDSTRUCT seed (refuses an existing dir; keep it offline); docs/disk.md
   boot-test   [--out D] [--creds C] [--nos]                      QEMU/OVMF boot, login, persistence, tamper tests on the disk image (needs host qemu, OVMF, mtools, ...)
   rust        [--out D] [--upto V]              Rust compiler chain (in progress: mrustc -> rustc 1.90.0); docs/rust.md
   nos         [--out D] [--src ../nos] [--pkg \"a b\"] [--dynamic]  build the NOS workspace offline with the image's Rust (vendored on the host)
@@ -38,6 +39,8 @@ const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the r
   sbom-update [--apply] [--only NAME]          list (or apply) newer upstream releases of the SBOM components
   fetch [sbom [dir]] | sbom-bump <name> <version>   fetch checks hash and upstream signature
   verify-sbom                                  fetch and check every component of every SBOM (hash + signature)
+--release (kernel|grub|boot|disk): sign with release keys only (made by keygen, never created by a build); needs an explicit --creds other than image/;
+  disk also needs --nos and refuses a tree with bash, sh, ssh-keygen, root ssh or a root password. Not for all or boot-test.
 --rekey (kernel|grub|boot|all|disk): drop <creds>/local/sign first, so new signing keys are made; kernel, grub and disk must then all be rebuilt.
 Defaults: --out out, --creds image. --base/--suite override the builder image pinned in docker/builder.Dockerfile.";
 
@@ -53,10 +56,27 @@ fn dispatch(a: &[String]) -> Res<()> {
     let creds = opt(a, "--creds").unwrap_or("image");
     let (base, suite) = (opt(a, "--base"), opt(a, "--suite"));
     let boot_dir = format!("{out}/boot");
+    if a.iter().any(|x| x == "--release") {
+        let cmd = a[0].as_str();
+        if !matches!(cmd, "kernel" | "grub" | "boot" | "disk" | "keygen") {
+            return Err(format!("--release is not for `{cmd}` (boot-test needs the private keys online; all builds a bring-up disk)").into());
+        }
+        sign::release_creds(opt(a, "--creds"))?;
+        if a.iter().any(|x| x == "--rekey") {
+            return Err("--release refuses --rekey".into());
+        }
+        if cmd == "disk" && nos_dir.is_none() {
+            return Err("disk --release needs --nos".into());
+        }
+        sign::set_release(true);
+    } else if a[0] == "keygen" {
+        return Err("keygen needs --release (dev keys are made on first use)".into());
+    }
     if a.iter().any(|x| x == "--rekey") {
         let _ = std::fs::remove_dir_all(format!("{creds}/local/sign")); // new boot (gpg) and IMA keys: rebuild boot, then disk
     }
     match a[0].as_str() {
+        "keygen" => sign::keygen_release(creds),
         "fetch" => fetch::fetch(a.get(1).map_or("sbom/toolchain.cdx.json", |s| s), a.get(2).map_or("cache", |s| s)),
         "verify-sbom" => {
             for f in ["toolchain", "buildenv", "boot", "rootfs", "rust"] {

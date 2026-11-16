@@ -27,6 +27,18 @@ pub fn keys(sign_home: &Path) -> Res<PathBuf> {
     }
     let dir = sign_home.join("sb");
     if !dir.join("sb.crt").exists() {
+        if crate::sign::release() {
+            return Err(format!("--release: {}/sb.crt missing; release keys are never created by a build", dir.display()).into());
+        }
+        create(sign_home)?;
+    }
+    Ok(dir)
+}
+
+/// The Secure Boot key pair under `<sign_home>/sb`.
+pub fn create(sign_home: &Path) -> Res<()> {
+    let dir = sign_home.join("sb");
+    {
         fs::create_dir_all(&dir)?;
         let h = |p: &str| dir.join(p).to_string_lossy().into_owned();
         let o = Command::new("openssl").args(["req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", "36500", "-sha256", "-subj", "/CN=nos-os Secure Boot",
@@ -36,7 +48,7 @@ pub fn keys(sign_home: &Path) -> Res<PathBuf> {
         }
         fs::set_permissions(dir.join("sb.key"), std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     }
-    Ok(dir)
+    Ok(())
 }
 
 /// Replaces `file` with its Authenticode-signed version.
