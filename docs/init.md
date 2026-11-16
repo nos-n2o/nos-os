@@ -25,11 +25,12 @@ PID 1 in about 190 lines of C, built static with the toolchain (`nos-build disk`
 | `kernel.yama.ptrace_scope` | 3 | no ptrace, until reboot |
 | `fs.protected_symlinks`, `fs.protected_hardlinks` | 1 | link TOCTOU in sticky dirs |
 | `fs.protected_fifos`, `fs.protected_regular` | 2 | same for fifos and regular files in sticky dirs |
+| `vm.memfd_noexec` | 2 | no executable memfds (IMA cannot appraise them); the knob exists because `PID_NS` is built, see kernel.md |
 | `vm.mmap_min_addr` | 65536 | NULL-deref exploits; same as the compiled default, explicit here |
 | `net.ipv4.conf.{all,default}.{accept_redirects,send_redirects,accept_source_route}` | 0 | no ICMP redirect or source-route routing manipulation |
 | `net.ipv6.conf.{all,default}.{accept_redirects,accept_source_route}` | 0 | same for IPv6 |
 
-- Absent on purpose (the knob does not exist because the feature is built out; `COREDUMP` is in `kernel/forbidden.txt`): `kernel.core_pattern`, `fs.suid_dumpable` (no `COREDUMP`: no core dumps at all), `kernel.kexec_load_disabled` (no `KEXEC`), `dev.tty.ldisc_autoload` (no modules), `vm.memfd_noexec` (needs `PID_NS`, so `NAMESPACES`, which is off).
+- Absent on purpose (the knob does not exist because the feature is built out; `COREDUMP` is in `kernel/forbidden.txt`): `kernel.core_pattern`, `fs.suid_dumpable` (no `COREDUMP`: no core dumps at all), `kernel.kexec_load_disabled` (no `KEXEC`), `dev.tty.ldisc_autoload` (no modules).
 - Left to NOS: `net.ipv4.ip_forward`, `rp_filter`, `log_martians` (routing policy).
 
 ## Serial console

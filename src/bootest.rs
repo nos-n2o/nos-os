@@ -251,7 +251,7 @@ impl T {
 }
 
 /// `boot_dir` holds bzImage and grubx64.efi.
-const SYSCTLS: usize = 18; // rows of the table in init/init.c
+const SYSCTLS: usize = 19; // rows of the table in init/init.c
 
 pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     let dir = std::env::temp_dir().join(format!("nos-boot-test-{}", std::process::id()));
@@ -344,7 +344,7 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     }
     {
         // init's sysctl table (init/init.c), read back from the live kernel
-        let want = [("kernel/kptr_restrict", "2"), ("kernel/perf_event_paranoid", "2"), ("kernel/yama/ptrace_scope", "3"), ("fs/protected_regular", "2"), ("net/ipv4/conf/all/accept_redirects", "0")];
+        let want = [("kernel/kptr_restrict", "2"), ("kernel/perf_event_paranoid", "2"), ("kernel/yama/ptrace_scope", "3"), ("fs/protected_regular", "2"), ("vm/memfd_noexec", "2"), ("net/ipv4/conf/all/accept_redirects", "0")];
         let cmd: String = want.iter().map(|(k, _)| format!("read -r v < /proc/sys/{k}; echo SC-{k}-$v; ")).collect();
         let (_, o) = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some(&cmd), &[]);
         for (k, v) in want {
@@ -352,7 +352,7 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
                 return Err(t.fail(&format!("sysctl {k} is not {v}: {o}")));
             }
         }
-        pass("init's sysctls are in effect (kptr_restrict, perf_event_paranoid, ptrace_scope, protected_regular, accept_redirects)");
+        pass("init's sysctls are in effect (kptr_restrict, perf_event_paranoid, ptrace_scope, protected_regular, memfd_noexec, accept_redirects)");
     }
     if t.pw("testpw") != "PW-42" {
         return Err(t.fail("ssh password login failed"));
