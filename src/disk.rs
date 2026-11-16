@@ -152,7 +152,8 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Op
     let rh = hex(&roothash);
     let (esp_u, sys_u) = (uuid(0x01), uuid(0x02));
     let table = format!("system,,,ro,0 {} verity 1 PARTUUID={sys_u} PARTUUID={sys_u} {BLK} {BLK} {nblocks} {nblocks} sha256 {rh} {SALT}", sysimg.len() / 512);
-    let cmdline = format!("set extra='root=/dev/dm-0 ro rootfstype=ext4 rootwait ima_appraise=enforce dm-mod.waitfor=PARTUUID={sys_u}'\nset dmarg='dm-mod.create={table}'\n");
+    let data_u = uuid(0x03); // the data partition's PARTUUID (sgdisk below): init mounts exactly this one, from the signed cmdline
+    let cmdline = format!("set extra='root=/dev/dm-0 ro rootfstype=ext4 rootwait ima_appraise=enforce dm-mod.waitfor=PARTUUID={sys_u} nos.data=PARTUUID={data_u}'\nset dmarg='dm-mod.create={table}'\n");
 
     ui::begin("disk: ESP and GPT");
     let esp = dir.join("esp.img");

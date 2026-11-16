@@ -18,7 +18,7 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 | Linux 6.12 kernel (`bzImage`, EFI stub) | Done: tinyconfig + NOS needs, hardened, no modules |
 | GRUB 2.12 (x86_64-efi) | Done: one self-contained `grubx64.efi` |
 | Init, OpenSSH, serial login | Done, booted and tested under QEMU/OVMF |
-| Disk image: GPT, dm-verity read-only root, persistent data, no initramfs | Done ([docs/disk.md](docs/disk.md)) |
+| Disk image: GPT, dm-verity read-only root, persistent data (mounted by the PARTUUID on the signed cmdline, only from the root's disk), no initramfs | Done ([docs/disk.md](docs/disk.md)) |
 | Per-binary signatures: IMA appraisal, `security.ima` on every executable and library, unsigned code refused (`EACCES`) | Done (`boot-test` checks it) |
 | Signed boot chain: GRUB enforces a per-creds key on the kernel and `cmdline.cfg` (which holds the root hash) | Done |
 | Secure Boot: signed `grubx64.efi` and kernel, key enrolled in OVMF for the test | Done (`boot-test` refuses an unsigned bootloader); enrolling on real hardware is manual |
@@ -90,7 +90,7 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 | Toolchain tar | `4eba90b0` | hardened defaults + plugin-capable dynamic gcc; bookworm vs trixie identical (`nos-build repro`). Was `f9c72945` |
 | Buildenv (pass B) tar | `8aa4abcd` | with e2fsprogs; one build since (the two-build check was `864f9240`, before e2fsprogs) |
 | Rust `rust.tar` (1.99.0, musl host) | `94e193f9` | final step rebuilt on the new toolchain (the intermediate glibc steps are unchanged); chain across bootstraps not rechecked. Was `9d6e88a9` |
-| Disk image `out/disk/nos.img` (`--nos`) | `c340e4ff` | init sysctls and PID_NS of issue #3 (rebuilt twice: identical; root hash `809e7d07`; with the owner's real creds; with Linux-PAM, `pam_nos.so`, nscd, NOS as of 2026-11-15; needs `SOURCE_DATE_EPOCH` for mtools/mkfs.fat dir timestamps and a fixed signing time for sbsign). With the same `<creds>/local/sign` keys; the IMA and gpg signatures are deterministic |
+| Disk image `out/disk/nos.img` (`--nos`) | `d458b42b` | data partition by PARTUUID from the signed cmdline (issue #4; rebuilt twice: identical; root hash `3476247a`; with the owner's real creds; with Linux-PAM, `pam_nos.so`, nscd, NOS as of 2026-11-15; needs `SOURCE_DATE_EPOCH` for mtools/mkfs.fat dir timestamps and a fixed signing time for sbsign). With the same `<creds>/local/sign` keys; the IMA and gpg signatures are deterministic |
 | `bzImage` / `grubx64.efi` | `2ee0e0c3` / `0d83722a` | IMA appraisal, lockdown (confidentiality), Yama, PID_NS only (no other namespaces), IOMMU, no initramfs support; `grubx64.efi` embeds the boot signing public key. Rebuilt twice with the same keys before issue #3: identical; the PID_NS build is one build (`grubx64.efi` unchanged). `bzImage` depends on the RANDSTRUCT seed (`image/local/randstruct.seed`) and `grubx64.efi` on the signing key (`image/local/sign/`), both generated on first build and secret: comparable only between builds sharing them |
 
 Hashes are of the uncompressed tar/cpio because zstd output differs between zstd versions.

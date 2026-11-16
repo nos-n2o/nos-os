@@ -114,20 +114,28 @@ static void if_up(const char *name, const char *addr, int prefix)
 	close(s);
 }
 
-/* nos.ip=A.B.C.D/N [nos.if=eth0] on the kernel command line; absent means no network at all. */
-static void net_from_cmdline(void)
+/* Value of `key` (e.g. "nos.ip=") on the kernel command line, into out; false when absent. */
+static int cmdline_get(const char *key, char *out, size_t len)
 {
-	char buf[1024] = "", ifname[IFNAMSIZ] = "eth0", ip[32] = "";
-	int fd = open("/proc/cmdline", O_RDONLY), n = fd < 0 ? 0 : read(fd, buf, sizeof buf - 1);
+	char buf[1024] = "";
+	int fd = open("/proc/cmdline", O_RDONLY), n = fd < 0 ? 0 : read(fd, buf, sizeof buf - 1), found = 0;
 	if (fd >= 0)
 		close(fd);
 	buf[n > 0 ? n : 0] = 0;
-	for (char *t = strtok(buf, " \n"); t; t = strtok(NULL, " \n")) {
-		if (!strncmp(t, "nos.ip=", 7))
-			snprintf(ip, sizeof ip, "%s", t + 7);
-		else if (!strncmp(t, "nos.if=", 7))
-			snprintf(ifname, sizeof ifname, "%s", t + 7);
-	}
+	for (char *t = strtok(buf, " \n"); t; t = strtok(NULL, " \n"))
+		if (!strncmp(t, key, strlen(key))) {
+			snprintf(out, len, "%s", t + strlen(key));
+			found = 1;
+		}
+	return found;
+}
+
+/* nos.ip=A.B.C.D/N [nos.if=eth0] on the kernel command line; absent means no network at all. */
+static void net_from_cmdline(void)
+{
+	char ifname[IFNAMSIZ] = "eth0", ip[32] = "";
+	cmdline_get("nos.ip=", ip, sizeof ip);
+	cmdline_get("nos.if=", ifname, sizeof ifname);
 	char *slash = strchr(ip, '/');
 	if (!ip[0] || !slash)
 		return;
@@ -136,29 +144,136 @@ static void net_from_cmdline(void)
 	say("%s %s/%s", ifname, ip, slash + 1);
 }
 
-/* The persistent partition (GPT name "nos-data", ext4) goes on /var/lib/nos, never executable. */
+/* Name of the whole disk holding partition `part` (sysfs: .../block/vda/vda2 -> "vda"); false if unknown. */
+static int parent_disk(const char *part, char *out, size_t len)
+{
+	char path[320], link[512];
+	snprintf(path, sizeof path, "/sys/class/block/%s", part);
+	ssize_t n = readlink(path, link, sizeof link - 1);
+	if (n < 0)
+		return 0;
+	link[n] = 0;
+	char *last = strrchr(link, '/');
+	if (!last)
+		return 0;
+	*last = 0;
+	char *dir = strrchr(link, '/');
+	snprintf(out, len, "%s", dir ? dir + 1 : link);
+	return 1;
+}
+
+/* Logical sector size of /dev/<disk> from sysfs: 512 or 4096, else 0. */
+static unsigned sector_size(const char *disk)
+{
+	char path[160], buf[16] = "";
+	snprintf(path, sizeof path, "/sys/class/block/%s/queue/logical_block_size", disk);
+	int fd = open(path, O_RDONLY), n = fd < 0 ? 0 : read(fd, buf, sizeof buf - 1);
+	if (fd >= 0)
+		close(fd);
+	buf[n > 0 ? n : 0] = 0;
+	unsigned v = atoi(buf);
+	return v == 512 || v == 4096 ? v : 0;
+}
+
+/* Where the GPT bytes come from: the disk under init; the host test (GPT_TEST) swaps in a file. */
+static int gpt_fd = -1;
+static ssize_t disk_rd(off_t off, void *buf, size_t n)
+{
+	return pread(gpt_fd, buf, n, off);
+}
+static ssize_t (*rd)(off_t, void *, size_t) = disk_rd;
+
+/* Partition number (1-based) of the GPT entry with this PARTUUID, for logical sector size ss, 0 if none or on any anomaly. The
+ * kernel's sysfs does not expose PARTUUID (udev's blkid reads it from the table), so read the table: primary header at LBA 1,
+ * entries at the header's LBA. The table is not covered by verity (an offline attacker can edit it), so everything read from it
+ * is bounded: "EFI PART" signature, entry size >= 128 and a multiple of 8, entry array at most 128 KiB, header offsets
+ * range-checked. Tested on the host with crafted tables (docs/init.md: `cargo test`). */
+static int gpt_find(unsigned ss, const char *uuid)
+{
+	static unsigned char ent[128 * 1024];
+	unsigned a, b, c;
+	unsigned char d[8], g[16], hdr[96];
+	if (sscanf(uuid, "%8x-%4x-%4x-%2hhx%2hhx-%2hhx%2hhx%2hhx%2hhx%2hhx%2hhx", &a, &b, &c, d, d + 1, d + 2, d + 3, d + 4, d + 5, d + 6, d + 7) != 11)
+		return 0;
+	for (int i = 0; i < 4; i++)
+		g[i] = a >> 8 * i; /* the first three groups are stored little-endian */
+	g[4] = b, g[5] = b >> 8, g[6] = c, g[7] = c >> 8;
+	memcpy(g + 8, d, 8);
+	uint64_t lba;
+	uint32_t n, sz;
+	if (rd(ss, hdr, sizeof hdr) != sizeof hdr || memcmp(hdr, "EFI PART", 8))
+		return 0;
+	memcpy(&lba, hdr + 72, 8), memcpy(&n, hdr + 80, 4), memcpy(&sz, hdr + 84, 4);
+	if (!(sz >= 128 && sz % 8 == 0 && sz <= sizeof ent && n && n <= sizeof ent / sz && lba && lba < (1ull << 40)) ||
+	    rd(lba * ss, ent, (size_t)n * sz) != (ssize_t)((size_t)n * sz))
+		return 0;
+	for (uint32_t i = 0; i < n; i++)
+		if (!memcmp(ent + (size_t)i * sz + 16, g, 16))
+			return i + 1;
+	return 0;
+}
+
+static int gpt_partnum(const char *disk, const char *uuid)
+{
+	char path[80];
+	unsigned ss = sector_size(disk);
+	if (!ss) {
+		say("data partition: %s has an unsupported logical sector size", disk);
+		return 0;
+	}
+	snprintf(path, sizeof path, "/dev/%s", disk);
+	if ((gpt_fd = open(path, O_RDONLY)) < 0)
+		return 0;
+	int r = gpt_find(ss, uuid);
+	close(gpt_fd);
+	return r;
+}
+
+/* The persistent partition, ext4, goes on /var/lib/nos, never executable. It is identified by the PARTUUID on the signed kernel
+ * command line (nos.data=PARTUUID=...), never by its GPT name (anyone who can partition a disk picks a name), and only in the
+ * GPT of the disk that holds the verity root. Not found: nothing is mounted and /var/lib/nos stays on the read-only root. */
 static void mount_data(void)
 {
-	DIR *d = opendir("/sys/class/block");
+	char val[64] = "", rootdisk[64] = "", dev[64] = "", path[320], buf[16];
+	if (!cmdline_get("nos.data=PARTUUID=", val, sizeof val)) {
+		say("no data partition (no nos.data= on the command line), running without persistence");
+		return;
+	}
+	DIR *s = opendir("/sys/class/block/dm-0/slaves");
 	struct dirent *e;
+	while (s && (e = readdir(s)))
+		if (e->d_name[0] != '.' && parent_disk(e->d_name, rootdisk, sizeof rootdisk))
+			break;
+	if (s)
+		closedir(s);
+	int num = rootdisk[0] ? gpt_partnum(rootdisk, val) : 0;
+	snprintf(path, sizeof path, "/sys/class/block/%s", rootdisk);
+	DIR *d = num ? opendir(path) : NULL;
 	while (d && (e = readdir(d))) {
-		char path[320], buf[512] = "";
-		snprintf(path, sizeof path, "/sys/class/block/%s/uevent", e->d_name);
-		int fd = open(path, O_RDONLY), n = fd < 0 ? 0 : read(fd, buf, sizeof buf - 1);
+		int fd, n = 0;
+		snprintf(path, sizeof path, "/sys/class/block/%s/%s/partition", rootdisk, e->d_name);
+		fd = open(path, O_RDONLY);
 		if (fd >= 0)
-			close(fd);
+			n = read(fd, buf, sizeof buf - 1), close(fd);
 		buf[n > 0 ? n : 0] = 0;
-		if (!strstr(buf, "PARTNAME=nos-data\n"))
-			continue;
-		snprintf(path, sizeof path, "/dev/%s", e->d_name);
-		mkdir("/var/lib", 0755);
-		mkdir("/var/lib/nos", 0755);
-		if (mount(path, "/var/lib/nos", "ext4", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL))
-			say("mount data %s: %s", path, strerror(errno));
-		break;
+		if (n > 0 && atoi(buf) == num) {
+			snprintf(dev, sizeof dev, "%s", e->d_name);
+			break;
+		}
 	}
 	if (d)
 		closedir(d);
+	if (!dev[0]) {
+		say("no data partition (PARTUUID=%s not in the GPT of the root disk '%s'), running without persistence", val, rootdisk);
+		return;
+	}
+	snprintf(path, sizeof path, "/dev/%s", dev);
+	mkdir("/var/lib", 0755);
+	mkdir("/var/lib/nos", 0755);
+	if (mount(path, "/var/lib/nos", "ext4", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL))
+		say("mount data %s: %s", path, strerror(errno));
+	else
+		say("data partition %s", dev);
 }
 
 static pid_t spawn(struct svc *s)
@@ -371,3 +486,14 @@ int main(void)
 				svcs[i].pid = spawn(&svcs[i]);
 	}
 }
+
+#ifdef GPT_TEST /* host test only (`cargo test`, src/bootest.rs): built with -Dmain=init_main; never part of the shipped init */
+#undef main
+int main(int argc, char **argv)
+{
+	if (argc != 4 || (gpt_fd = open(argv[1], O_RDONLY)) < 0)
+		return 2;
+	printf("%d\n", gpt_find(atoi(argv[2]), argv[3]));
+	return 0;
+}
+#endif
