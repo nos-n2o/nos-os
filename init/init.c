@@ -175,42 +175,57 @@ static unsigned sector_size(const char *disk)
 	return v == 512 || v == 4096 ? v : 0;
 }
 
-/* Partition number (1-based) of the GPT entry with this PARTUUID on /dev/<disk>, 0 if none or on any anomaly. The kernel's sysfs
- * does not expose PARTUUID (udev's blkid reads it from the table), so read the table: primary header at LBA 1, entries at the
- * header's LBA. The table is not covered by verity (an offline attacker can edit it), so everything read from it is bounded:
- * "EFI PART" signature, entry size >= 128 and a multiple of 8, entry array at most 128 KiB, header offsets range-checked. */
-static int gpt_partnum(const char *disk, const char *uuid)
+/* Where the GPT bytes come from: the disk under init; the host test (GPT_TEST) swaps in a file. */
+static int gpt_fd = -1;
+static ssize_t disk_rd(off_t off, void *buf, size_t n)
+{
+	return pread(gpt_fd, buf, n, off);
+}
+static ssize_t (*rd)(off_t, void *, size_t) = disk_rd;
+
+/* Partition number (1-based) of the GPT entry with this PARTUUID, for logical sector size ss, 0 if none or on any anomaly. The
+ * kernel's sysfs does not expose PARTUUID (udev's blkid reads it from the table), so read the table: primary header at LBA 1,
+ * entries at the header's LBA. The table is not covered by verity (an offline attacker can edit it), so everything read from it
+ * is bounded: "EFI PART" signature, entry size >= 128 and a multiple of 8, entry array at most 128 KiB, header offsets
+ * range-checked. Tested on the host with crafted tables (docs/init.md: `cargo test`). */
+static int gpt_find(unsigned ss, const char *uuid)
 {
 	static unsigned char ent[128 * 1024];
 	unsigned a, b, c;
 	unsigned char d[8], g[16], hdr[96];
-	char path[80];
-	unsigned ss = sector_size(disk);
-	if (!ss) {
-		say("data partition: %s has an unsupported logical sector size", disk);
-		return 0;
-	}
 	if (sscanf(uuid, "%8x-%4x-%4x-%2hhx%2hhx-%2hhx%2hhx%2hhx%2hhx%2hhx%2hhx", &a, &b, &c, d, d + 1, d + 2, d + 3, d + 4, d + 5, d + 6, d + 7) != 11)
 		return 0;
 	for (int i = 0; i < 4; i++)
 		g[i] = a >> 8 * i; /* the first three groups are stored little-endian */
 	g[4] = b, g[5] = b >> 8, g[6] = c, g[7] = c >> 8;
 	memcpy(g + 8, d, 8);
-	snprintf(path, sizeof path, "/dev/%s", disk);
-	int fd = open(path, O_RDONLY), r = 0;
-	if (fd < 0)
-		return 0;
 	uint64_t lba;
 	uint32_t n, sz;
-	if (pread(fd, hdr, sizeof hdr, ss) == sizeof hdr && !memcmp(hdr, "EFI PART", 8)) {
-		memcpy(&lba, hdr + 72, 8), memcpy(&n, hdr + 80, 4), memcpy(&sz, hdr + 84, 4);
-		if (sz >= 128 && sz % 8 == 0 && sz <= sizeof ent && n && n <= sizeof ent / sz && lba && lba < (1ull << 40) &&
-		    pread(fd, ent, (size_t)n * sz, lba * ss) == (ssize_t)((size_t)n * sz))
-			for (uint32_t i = 0; i < n && !r; i++)
-				if (!memcmp(ent + (size_t)i * sz + 16, g, 16))
-					r = i + 1;
+	if (rd(ss, hdr, sizeof hdr) != sizeof hdr || memcmp(hdr, "EFI PART", 8))
+		return 0;
+	memcpy(&lba, hdr + 72, 8), memcpy(&n, hdr + 80, 4), memcpy(&sz, hdr + 84, 4);
+	if (!(sz >= 128 && sz % 8 == 0 && sz <= sizeof ent && n && n <= sizeof ent / sz && lba && lba < (1ull << 40)) ||
+	    rd(lba * ss, ent, (size_t)n * sz) != (ssize_t)((size_t)n * sz))
+		return 0;
+	for (uint32_t i = 0; i < n; i++)
+		if (!memcmp(ent + (size_t)i * sz + 16, g, 16))
+			return i + 1;
+	return 0;
+}
+
+static int gpt_partnum(const char *disk, const char *uuid)
+{
+	char path[80];
+	unsigned ss = sector_size(disk);
+	if (!ss) {
+		say("data partition: %s has an unsupported logical sector size", disk);
+		return 0;
 	}
-	close(fd);
+	snprintf(path, sizeof path, "/dev/%s", disk);
+	if ((gpt_fd = open(path, O_RDONLY)) < 0)
+		return 0;
+	int r = gpt_find(ss, uuid);
+	close(gpt_fd);
 	return r;
 }
 
@@ -471,3 +486,14 @@ int main(void)
 				svcs[i].pid = spawn(&svcs[i]);
 	}
 }
+
+#ifdef GPT_TEST /* host test only (`cargo test`, src/bootest.rs): built with -Dmain=init_main; never part of the shipped init */
+#undef main
+int main(int argc, char **argv)
+{
+	if (argc != 4 || (gpt_fd = open(argv[1], O_RDONLY)) < 0)
+		return 2;
+	printf("%d\n", gpt_find(atoi(argv[2]), argv[3]));
+	return 0;
+}
+#endif

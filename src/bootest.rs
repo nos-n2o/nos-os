@@ -585,3 +585,65 @@ fn strip_ansi(s: &str) -> String {
     }
     o
 }
+
+/// Host test of init's GPT parser (`init/init.c`, `gpt_find`): the file is compiled with host gcc as `-DGPT_TEST -Dmain=init_main` (a test-only `main`
+/// reads a crafted disk image) and fed valid and malformed tables. Run by `cargo test`; a missing gcc fails the test.
+#[cfg(test)]
+mod gpt_tests {
+    use super::*;
+
+    const UUID: &str = "6e6f7300-0000-4000-8000-000000000003";
+    /// UUID in GPT on-disk form: the first three groups little-endian, the rest as written.
+    const GUID: [u8; 16] = [0x00, 0x73, 0x6f, 0x6e, 0x00, 0x00, 0x00, 0x40, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03];
+
+    /// A disk image: header at LBA 1 (`sig`, entry array at `lba`, `n` entries of `sz` bytes), `guid` in entry index `at`.
+    fn disk(ss: usize, sig: &[u8; 8], lba: u64, n: u32, sz: u32, at: usize, guid: [u8; 16]) -> Vec<u8> {
+        let mut d = vec![0u8; 40 * ss.max(4096) + (n as usize).min(2048) * sz as usize];
+        d[ss..ss + 8].copy_from_slice(sig);
+        d[ss + 72..ss + 80].copy_from_slice(&lba.to_le_bytes());
+        d[ss + 80..ss + 84].copy_from_slice(&n.to_le_bytes());
+        d[ss + 84..ss + 88].copy_from_slice(&sz.to_le_bytes());
+        let off = lba as usize * ss + at * sz as usize + 16;
+        if lba > 0 && lba < 40 && off + 16 <= d.len() {
+            d[off..off + 16].copy_from_slice(&guid);
+        }
+        d
+    }
+
+    #[test]
+    fn init_gpt_parser() {
+        let dir = std::env::temp_dir().join(format!("nos-gpt-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("gpt");
+        let c = Command::new("gcc").args(["-std=gnu11", "-DGPT_TEST", "-Dmain=init_main", "-w", "-o"]).arg(&exe).arg("init/init.c").output()
+            .expect("host gcc is required for this test (it compiles init/init.c with -DGPT_TEST)");
+        assert!(c.status.success(), "gcc failed:\n{}", String::from_utf8_lossy(&c.stderr));
+        let find = |img: Vec<u8>, ss: usize| -> String {
+            let f = dir.join("img");
+            fs::write(&f, img).unwrap();
+            let o = Command::new(&exe).arg(&f).arg(ss.to_string()).arg(UUID).output().unwrap();
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        let efi = b"EFI PART";
+        let other = [0xaau8; 16];
+        for ss in [512, 4096] {
+            // mixed-endian GUID found at entry index 2 -> partition 3; entry sizes 128 and a larger multiple of 8
+            assert_eq!(find(disk(ss, efi, 2, 128, 128, 2, GUID), ss), "3", "valid, sector {ss}");
+            assert_eq!(find(disk(ss, efi, 2, 4, 256, 2, GUID), ss), "3", "entry size 256, sector {ss}");
+            assert_eq!(find(disk(ss, efi, 2, 128, 128, 2, other), ss), "0", "PARTUUID absent, sector {ss}");
+            let mut be = GUID;
+            be[..4].reverse(); // big-endian first group: not the on-disk form, must not match
+            assert_eq!(find(disk(ss, efi, 2, 128, 128, 2, be), ss), "0", "unswapped GUID, sector {ss}");
+            assert_eq!(find(disk(ss, b"EFI PARX", 2, 128, 128, 2, GUID), ss), "0", "bad signature, sector {ss}");
+            assert_eq!(find(disk(ss, efi, 2, 4, 120, 2, GUID), ss), "0", "entry size < 128, sector {ss}");
+            assert_eq!(find(disk(ss, efi, 2, 4, 130, 2, GUID), ss), "0", "entry size not a multiple of 8, sector {ss}");
+            assert_eq!(find(disk(ss, efi, 2, 0, 128, 0, GUID), ss), "0", "zero entries, sector {ss}");
+            assert_eq!(find(disk(ss, efi, 2, 1025, 128, 2, GUID), ss), "0", "entry array of 128 KiB + 128 bytes, sector {ss}");
+            assert_eq!(find(disk(ss, efi, 0, 4, 128, 2, GUID), ss), "0", "entry LBA 0, sector {ss}");
+            assert_eq!(find(disk(ss, efi, 1 << 40, 4, 128, 2, GUID), ss), "0", "entry LBA 2^40, sector {ss}");
+        }
+        // the header sits at LBA 1 of the stated sector size: a 512-byte table read as 4096-byte sectors is not found
+        assert_eq!(find(disk(512, efi, 2, 128, 128, 2, GUID), 4096), "0", "sector size mismatch");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
