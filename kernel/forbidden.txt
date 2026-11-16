@@ -23,3 +23,12 @@ SYSFS_SYSCALL
 USELIB
 ACPI_CUSTOM_METHOD
 BLK_DEV_INITRD
+ACPI_TABLE_UPGRADE
+EFIVAR_FS
+VT
+PROC_PAGE_MONITOR
+CHECKPOINT_RESTORE
+CROSS_MEMORY_ATTACH
+PROC_KCORE
+KALLSYMS
+# PERF_EVENTS cannot be forbidden: arch/x86/Kconfig selects it unconditionally (6.12). Lockdown confidentiality refuses kernel-side perf instead; #3 sets kernel.perf_event_paranoid=2.

@@ -332,6 +332,14 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         }
         hostkey = k;
     }
+    {
+        // lockdown forced to confidentiality, Yama present, PROC_PAGE_MONITOR/KALLSYMS-style files gone
+        let (_, h) = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("read -r l < /sys/kernel/security/lockdown; echo LD-$l; [ -e /proc/sys/kernel/yama/ptrace_scope ] && echo YAMA-on; [ -e /proc/self/smaps ] && echo SMAPS-present; [ -e /proc/kcore ] && echo KCORE-present; [ -e /proc/kallsyms ] && echo KALLSYMS-present"), &[]);
+        if !h.contains("[confidentiality]") || !h.contains("YAMA-on") || h.contains("-present") {
+            return Err(t.fail(&format!("kernel hardening not as configured: {h}")));
+        }
+        pass("kernel lockdown is confidentiality, Yama is on, no /proc/self/smaps, /proc/kcore, /proc/kallsyms");
+    }
     if t.pw("testpw") != "PW-42" {
         return Err(t.fail("ssh password login failed"));
     }
