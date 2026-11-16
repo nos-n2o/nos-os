@@ -232,12 +232,12 @@ static int gpt_partnum(const char *disk, const char *uuid)
 /* The persistent partition, ext4, goes on /var/lib/nos, never executable. It is identified by the PARTUUID on the signed kernel
  * command line (nos.data=PARTUUID=...), never by its GPT name (anyone who can partition a disk picks a name), and only in the
  * GPT of the disk that holds the verity root. Not found: nothing is mounted and /var/lib/nos stays on the read-only root. */
-static void mount_data(void)
+static int mount_data(void)
 {
 	char val[64] = "", rootdisk[64] = "", dev[64] = "", path[320], buf[16];
 	if (!cmdline_get("nos.data=PARTUUID=", val, sizeof val)) {
 		say("no data partition (no nos.data= on the command line), running without persistence");
-		return;
+		return 0;
 	}
 	DIR *s = opendir("/sys/class/block/dm-0/slaves");
 	struct dirent *e;
@@ -265,15 +265,89 @@ static void mount_data(void)
 		closedir(d);
 	if (!dev[0]) {
 		say("no data partition (PARTUUID=%s not in the GPT of the root disk '%s'), running without persistence", val, rootdisk);
-		return;
+		return 0;
 	}
 	snprintf(path, sizeof path, "/dev/%s", dev);
 	mkdir("/var/lib", 0755);
 	mkdir("/var/lib/nos", 0755);
-	if (mount(path, "/var/lib/nos", "ext4", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL))
+	if (mount(path, "/var/lib/nos", "ext4", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL)) {
 		say("mount data %s: %s", path, strerror(errno));
-	else
-		say("data partition %s", dev);
+		return 0;
+	}
+	say("data partition %s", dev);
+	return 1;
+}
+
+/* Anti-rollback: the signed cmdline carries nos.epoch=N; the highest epoch ever booted is stored in /var/lib/nos/epoch. A lower N is an older
+ * release put back on the ESP: power off. The stored value is raised just before "ready", so a boot that fails earlier never raises it.
+ * No nos.epoch= refuses too. No nos.data= at all (a deliberate image without persistence) boots unchecked; a declared but missing data
+ * partition refuses (an attacker who hides it must not switch the check off).
+ * ponytail: a file on nos-data: whoever has disk access (or a compromised uid-100 NOS, which owns the directory) can reset it, and a full-disk
+ * rollback restores it with the old image. Ceiling: a TPM NV counter is the upgrade (separate issue). Images built before this are not protected. */
+#define EPOCH_FILE "/var/lib/nos/epoch"
+static unsigned long epoch_want;
+static int epoch_enforced;
+
+static void epoch_refuse(void)
+{
+	sync();
+	reboot(LINUX_REBOOT_CMD_POWER_OFF);
+}
+
+static void epoch_check(int data_mounted)
+{
+	char v[24] = "", *end, buf[24] = "";
+	unsigned long have = 0;
+	if (!cmdline_get("nos.epoch=", v, sizeof v) || !v[0] || (epoch_want = strtoul(v, &end, 10), *end) || epoch_want > 0xffffffffUL) {
+		say("epoch: no valid nos.epoch= on the command line, refusing");
+		epoch_refuse();
+	}
+	if (!cmdline_get("nos.data=PARTUUID=", v, sizeof v)) {
+		say("epoch not enforced (no nos.data= on the command line)");
+		return;
+	}
+	if (!data_mounted) {
+		say("epoch: the data partition named by nos.data= is not mounted, refusing");
+		epoch_refuse();
+	}
+	int fd = open(EPOCH_FILE, O_RDONLY | O_NOFOLLOW), n = fd < 0 ? 0 : read(fd, buf, sizeof buf - 1);
+	if (fd >= 0)
+		close(fd);
+	if (fd < 0 && errno != ENOENT) {
+		say("epoch: %s: %s, refusing", EPOCH_FILE, strerror(errno));
+		epoch_refuse();
+	}
+	have = strtoul(buf, NULL, 10); /* missing or empty: 0 */
+	(void)n;
+	if (epoch_want < have) {
+		say("epoch %lu < %lu, refusing", epoch_want, have);
+		epoch_refuse();
+	}
+	epoch_enforced = 1;
+	say("epoch %lu (stored %lu)", epoch_want, have);
+}
+
+/* Raise the stored epoch: tmp, fsync, rename, fsync the directory. Failing to persist it powers off rather than boot unprotected. */
+static void epoch_raise(void)
+{
+	char b[24];
+	int fd, ok = 0, dfd;
+	if (!epoch_enforced)
+		return;
+	snprintf(b, sizeof b, "%lu\n", epoch_want);
+	fd = open(EPOCH_FILE ".tmp", O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+	if (fd >= 0) {
+		ok = write(fd, b, strlen(b)) == (ssize_t)strlen(b) && !fsync(fd);
+		ok = !close(fd) && ok && !rename(EPOCH_FILE ".tmp", EPOCH_FILE);
+	}
+	dfd = open("/var/lib/nos", O_RDONLY | O_DIRECTORY);
+	ok = ok && dfd >= 0 && !fsync(dfd);
+	if (dfd >= 0)
+		close(dfd);
+	if (!ok) {
+		say("epoch: cannot store %lu: %s, refusing", epoch_want, strerror(errno));
+		epoch_refuse();
+	}
 }
 
 static pid_t spawn(struct svc *s)
@@ -406,7 +480,7 @@ int main(void)
 			reboot(LINUX_REBOOT_CMD_POWER_OFF);
 		}
 	}
-	mount_data();
+	epoch_check(mount_data());
 #ifdef NOS
 	if (chown("/var/lib/nos", NOS_UID, NOS_UID) || chmod("/var/lib/nos", 0750)) /* config.yaml and state: the nos user's, persistent on the data partition */
 		say("chown /var/lib/nos: %s", strerror(errno));
@@ -462,6 +536,7 @@ int main(void)
 		if (m)
 			endmntent(m);
 	}
+	epoch_raise();
 	say("ready");
 
 	for (;;) {
