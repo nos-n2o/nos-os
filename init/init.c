@@ -17,6 +17,7 @@
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -213,6 +214,54 @@ static void stop_all_and_reboot(int cmd)
 	reboot(cmd);
 }
 
+/* Kernel hardening knobs, written before anything else runs. Every key must exist in this kernel (kernel/fragments/): a failed
+ * write powers off, like the IMA policy, rather than boot with the default. nos-build boot-test checks the count and some values. */
+static const struct { const char *k, *v; } sysctls[] = {
+	{ "kernel.kptr_restrict", "2" },
+	{ "kernel.perf_event_paranoid", "2" }, /* upstream maximum (3 is a Debian patch); PERF_EVENTS cannot be built out on x86 */
+	{ "kernel.yama.ptrace_scope", "3" }, /* no ptrace at all, until reboot */
+	{ "fs.protected_symlinks", "1" },
+	{ "fs.protected_hardlinks", "1" },
+	{ "fs.protected_fifos", "2" },
+	{ "fs.protected_regular", "2" },
+	{ "vm.memfd_noexec", "2" }, /* no exec memfds: IMA cannot appraise them; needs PID_NS */
+	{ "vm.mmap_min_addr", "65536" },
+	{ "net.ipv4.conf.all.accept_redirects", "0" },
+	{ "net.ipv4.conf.default.accept_redirects", "0" },
+	{ "net.ipv4.conf.all.send_redirects", "0" },
+	{ "net.ipv4.conf.default.send_redirects", "0" },
+	{ "net.ipv4.conf.all.accept_source_route", "0" },
+	{ "net.ipv4.conf.default.accept_source_route", "0" },
+	{ "net.ipv6.conf.all.accept_redirects", "0" },
+	{ "net.ipv6.conf.default.accept_redirects", "0" },
+	{ "net.ipv6.conf.all.accept_source_route", "0" },
+	{ "net.ipv6.conf.default.accept_source_route", "0" },
+};
+
+static void sysctls_set(void)
+{
+	for (size_t i = 0; i < sizeof sysctls / sizeof *sysctls; i++) {
+		char path[128], val[32];
+		snprintf(path, sizeof path, "/proc/sys/%s", sysctls[i].k);
+		for (char *c = path + 10; *c; c++) /* skip "/proc/sys/"; dots are separators (no interface name here has one) */
+			if (*c == '.')
+				*c = '/';
+		snprintf(val, sizeof val, "%s\n", sysctls[i].v); /* "\n" alone empties a string key: a zero-length write is a no-op */
+		int fd = open(path, O_WRONLY), bad = fd < 0 || write(fd, val, strlen(val)) != (ssize_t)strlen(val);
+		if (fd >= 0 && close(fd))
+			bad = 1;
+		if (bad) {
+			say("sysctl %s: %s", sysctls[i].k, strerror(errno));
+			sync();
+			reboot(LINUX_REBOOT_CMD_POWER_OFF);
+		}
+	}
+	struct rlimit nocore = { 0, 0 }; /* inherited by every service */
+	if (setrlimit(RLIMIT_CORE, &nocore))
+		say("RLIMIT_CORE: %s", strerror(errno));
+	say("sysctl: %zu set", sizeof sysctls / sizeof *sysctls);
+}
+
 int main(void)
 {
 	if (getpid() != 1) {
@@ -221,6 +270,7 @@ int main(void)
 	}
 	umask(022);
 	mnt("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+	sysctls_set();
 	mnt("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
 	mnt("devtmpfs", "/dev", "devtmpfs", MS_NOSUID, "mode=0755");
 	mnt("devpts", "/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "mode=0620,ptmxmode=0666");

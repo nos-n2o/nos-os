@@ -14,9 +14,9 @@
 ## Current hashes (sha256, first 16 hex)
 | File | Hash |
 |---|---|
-| `bzImage` | `21248ce0a90ea588` |
-| `System.map` | `97a776a138a3b55f` |
-| `config` | `777518c606bdd530` |
+| `bzImage` | `2ee0e0c35bbbc42b` |
+| `System.map` | `254e184c7aa683d3` |
+| `config` | `59314c70c499f787` |
 | `grubx64.efi` | `0d83722a2a525037` |
 
 - Rebuilt twice: kernel files identical (the kernel hashes include the lockdown/Yama/IOMMU config of issue #2). Cross-chain (bookworm vs trixie) equality was checked for the initramfs on this config, and for the kernel and GRUB on the config before the userspace options were added; the toolchain and buildenv inputs are identical across chains, so the same result is expected.
