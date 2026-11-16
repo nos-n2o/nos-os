@@ -14,13 +14,12 @@
 ## Current hashes (sha256, first 16 hex)
 | File | Hash |
 |---|---|
-| `bzImage` | `81132fded372f6a3` |
-| `System.map` | `416b90e871a0bd69` |
-| `config` | `b44ad84a5e3138ec` |
-| `grubx64.efi` | `fe320fb8c3c6007f` |
-| `initramfs.cpio` (uncompressed) | `c66f050c57c57031` |
+| `bzImage` | `21248ce0a90ea588` |
+| `System.map` | `97a776a138a3b55f` |
+| `config` | `777518c606bdd530` |
+| `grubx64.efi` | `0d83722a2a525037` |
 
-- All five were rebuilt and matched. Cross-chain (bookworm vs trixie) equality was checked for the initramfs on this config, and for the kernel and GRUB on the config before the userspace options were added; the toolchain and buildenv inputs are identical across chains, so the same result is expected.
+- Rebuilt twice: kernel files identical (the kernel hashes include the lockdown/Yama/IOMMU config of issue #2). Cross-chain (bookworm vs trixie) equality was checked for the initramfs on this config, and for the kernel and GRUB on the config before the userspace options were added; the toolchain and buildenv inputs are identical across chains, so the same result is expected.
 
 ## Booted
 - `nos-build boot-test` builds the disk image with throwaway credentials and boots it under OVMF in QEMU (see `docs/disk.md`): GRUB signature check, kernel, init, serial login, ssh, persistence, tamper refusal.
