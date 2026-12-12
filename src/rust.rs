@@ -75,7 +75,7 @@ pub fn bootstrap(out: &str, base: Option<&str>, suite: Option<&str>, upto: Optio
     chain(&mut s, &prefix90, &jobs, upto, out)
 }
 
-/// The rustc versions after 1.90.0 in the SBOM, in chain order, minus the last (1.99.0 is built for musl, separately).
+/// The rustc versions after 1.90.0 in the SBOM, in chain order, minus the last (it is built for musl, separately).
 fn versions() -> Res<Vec<String>> {
     let doc = sbom::load("sbom/rust.cdx.json")?;
     let mut v: Vec<(u32, String)> = sbom::components(&doc).iter().filter(|c| c["name"] == "rustc")
@@ -108,8 +108,8 @@ fn step(s: &mut Session, v: &str, prev: &str, jobs: &str) -> Res<String> {
     s.run(&["rm", "-rf", &src, &prefix])?;
     s.run(&["tar", "-xzf", &format!("/cache/{tarball}"), "-C", "/build/chain"])?;
     s.write_file(&format!("{src}/bootstrap.toml"), &format!(
-        "change-id = \"ignore\"\n[build]\nrustc = \"{prev}/bin/rustc\"\ncargo = \"{prev}/bin/cargo\"\nvendor = true\ndocs = false\ncompiler-docs = false\nsubmodules = false\njobs = {xj}\n\
-         [llvm]\ndownload-ci-llvm = false\nninja = true\nccache = true\ntargets = \"X86\"\nexperimental-targets = \"\"\n\
+        "change-id = \"ignore\"\n[build]\nrustc = \"{prev}/bin/rustc\"\ncargo = \"{prev}/bin/cargo\"\nvendor = true\ndocs = false\ncompiler-docs = false\nsubmodules = false\njobs = {xj}\nccache = true\n\
+         [llvm]\ndownload-ci-llvm = false\nninja = true\ntargets = \"X86\"\nexperimental-targets = \"\"\n\
          [rust]\nchannel = \"stable\"\ndownload-rustc = false\n"), "644")?;
     s.cwd = src.clone();
     let ld = format!("{prev}/lib/rustlib/{HOST}/lib:{prev}/lib");
@@ -150,7 +150,9 @@ const TC: &str = "/opt/nos-toolchain";
 fn musl(s: &mut Session, prev: &str, jobs: &str, out: &str) -> Res<()> {
     let v = versions()?.pop().ok_or("no final rustc")?;
     let stage = "/build/musl";
-    if s.capture(&["test", "-x", &format!("{stage}/opt/rust/bin/cargo")])?.1 {
+    // Written after a successful install, beside opt/ (not packed): a version or toolchain change must not repack the old compiler.
+    let (marker, built) = (format!("{stage}/built"), format!("{v} {}", fs::read_to_string(format!("{out}/toolchain.tar.sha256"))?.trim()));
+    if s.capture(&["grep", "-qxF", &built, &marker])?.1 {
         return pack(s, out);
     }
     let tarball = sbom::tarball_ver("sbom/rust.cdx.json", "rustc", &v)?;
@@ -158,7 +160,7 @@ fn musl(s: &mut Session, prev: &str, jobs: &str, out: &str) -> Res<()> {
     s.cwd = "/build".into();
     let src = format!("/build/musl-src-{v}");
     s.run(&["rm", "-rf", stage])?;
-    // A failed run keeps its tree so the next run resumes (the 1.99.0 compiler alone takes 30+ min).
+    // A failed run keeps its tree so the next run resumes (the final compiler alone takes 30+ min).
     if !s.capture(&["test", "-d", &src])?.1 {
         s.run(&["tar", "-xzf", &format!("/cache/{tarball}"), "-C", "/build"])?;
         s.run(&["mv", &format!("/build/rustc-{v}-src"), &src])?;
@@ -176,6 +178,7 @@ fn musl(s: &mut Session, prev: &str, jobs: &str, out: &str) -> Res<()> {
     // `install` (not `build`): only it puts rust-std for the musl target into the sysroot next to rustc and cargo.
     ui::begin(&format!("rustc {v} (musl host): x.py install --stage 2 (two LLVMs, slow)"));
     s.run_env(&["python3", "./x.py", "install", "--stage", "2", "library/std", "compiler/rustc", "cargo"], &[("LD_LIBRARY_PATH", &ld), ("SOURCE_DATE_EPOCH", "1"), ("DESTDIR", stage)])?;
+    s.write_file(&marker, &format!("{built}\n"), "644")?;
     s.cwd = "/build".into();
     // ponytail: the 10 GB source tree is kept (also on success) so a later fix does not redo the build; delete <out>/rust/work/musl-src-* to reclaim.
     pack(s, out)
@@ -220,7 +223,7 @@ pub fn smoke(out: &str) -> Res<()> {
     s.cwd = "/smoke".into();
     ui::begin("rust-smoke: cargo build --release (offline)");
     s.run(&["cargo", "build", "--release", "--offline", "--locked"])?;
-    s.env("LD_LIBRARY_PATH", "/smoke/target/release/deps"); // the dylib crate; libstd is found through /etc/ld-musl-x86_64.path
+    s.env("LD_LIBRARY_PATH", "/smoke/target/release"); // the dylib crate (cargo >= 1.100 has no release/deps); libstd is found through /etc/ld-musl-x86_64.path
     let r = s.out(&["/smoke/target/release/smoke"])?;
     let needed = s.out(&["readelf", "-d", "/smoke/target/release/smoke"])?;
     let n = needed.lines().filter(|l| l.contains("NEEDED") && (l.contains("libshared") || l.contains("libstd"))).count();
