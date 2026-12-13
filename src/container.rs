@@ -444,7 +444,8 @@ pub fn test(out: &str, work: &str) -> Res<()> {
     docker(&["network", "create", "--subnet", "10.231.15.0/24", &net_b])?;
     docker(&["volume", "create", &n])?;
     engine(&format!("/containers/create?name={n}"), &create_body(&m, image, &n, &net_a)?)?;
-    docker(&["network", "connect", "--ip", addr, &net_b, &n])?;
+    // Docker does not promise which network becomes eth1: name it (the other one is then eth0)
+    docker(&["network", "connect", "--driver-opt", "com.docker.network.endpoint.ifname=eth1", "--ip", addr, &net_b, &n])?;
     docker(&["start", &n])?;
     if !lab.waitfor(60, |l| l.logs().contains("connected to nos-configd diff stream")) {
         return Err(lab.fail("NOS daemons did not come up"));
@@ -471,9 +472,11 @@ pub fn test(out: &str, work: &str) -> Res<()> {
     }
     pass(&format!("all {} daemons run with the manifest's uid, gid and CapEff", want.len()));
 
-    let login = |pw: &str| bootest::ssh_session(addr, 22, "admin", pw, "exit\n").contains("NOS interactive shell");
-    if !login("admin") {
-        return Err(lab.fail("ssh login as admin failed"));
+    let session = |pw: &str| bootest::ssh_session(addr, 22, "admin", pw, "exit\n");
+    let login = |pw: &str| session(pw).contains("NOS interactive shell");
+    let got = session("admin");
+    if !got.contains("NOS interactive shell") {
+        return Err(lab.fail(&format!("ssh login as admin failed (set BOOT_TEST_ONLY_SSH=1 for ssh's own messages): {got:?}")));
     }
     if login("wrong") {
         return Err(lab.fail("a wrong password was accepted over ssh"));

@@ -60,7 +60,8 @@ docker start nos
 
 - Compose users fall back to `security_opt: [systempaths=unconfined]`, which also unmasks and makes writable the rest of `/proc` and `/sys/firmware`: a wider surface than the body above.
 - Residual with either: files under `/proc/sys/net` that are global to the host's init namespace (`tcp_mem`).
-- Add data-plane networks with `docker network connect`; configure with `docker exec -i -u nos nos /usr/local/bin/nos`, or over ssh and REST once `ssh-server` and `rest-api` are set.
+- Docker does not promise which network gets which `ethN`: name each data-plane interface (Docker 28 or newer), `docker network connect --driver-opt com.docker.network.endpoint.ifname=eth1 <network> nos`.
+- Add data-plane networks that way; configure with `docker exec -i -u nos nos /usr/local/bin/nos`, or over ssh and REST once `ssh-server` and `rest-api` are set.
 
 ## What the host must provide
 - The manifest's kernel modules (`image/nos-manifest.json` `kernel.modules`): a container cannot load them.
