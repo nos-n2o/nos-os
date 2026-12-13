@@ -1,11 +1,11 @@
 # Disk image
 
-`nos-build disk [--nos]` (after `nos-build boot`; `--nos` after `nos-build nos`) builds `out/disk/nos.img`, a GPT image with three partitions and no initramfs (the kernel has no `BLK_DEV_INITRD`).
+`nos-build disk --nos` (after `nos-build boot` and `nos-build nos`) builds `out/disk/nos.img`, a GPT image with three partitions and no initramfs (the kernel has no `BLK_DEV_INITRD`). `disk --dev` (after `nos-build nos --dev`) builds `out/disk-dev/nos.img`, the dev image (docs/rootfs.md). One of the two flags is required.
 
 ## Layout
 - `nos-esp` (64 MB FAT32): `EFI/BOOT/BOOTX64.EFI` (GRUB), `bzImage`, `cmdline.cfg`.
 - `nos-system`: the root as a **read-only ext4** (no journal), followed by its **dm-verity** hash tree (sha256, 4 KiB blocks, fixed salt, tree stored after the data). File capabilities for the NOS daemons are `security.capability` xattrs inside it (set with `debugfs ea_set`).
-- `nos-data` (64 MB ext4, journaled): mounted by init on `/var/lib/nos`, `noexec,nosuid,nodev`. Holds the ssh host key (generated once), NOS `config.yaml` and state. In `--nos` images its root is `0750 nos-wd:nos` (990:991), as the manifest says. No migration from the earlier uid 100 layout: nothing was released; recreate the partition.
+- `nos-data` (64 MB ext4, journaled): mounted by init on `/var/lib/nos`, `noexec,nosuid,nodev`. Holds NOS `config.yaml`, state and ssh host keys. Its root is `0750 nos-wd:nos` (990:991), as the manifest says. No migration from the earlier uid 100 layout: nothing was released; recreate the partition.
 - Which partition init mounts: the one whose PARTUUID is `nos.data=PARTUUID=<uuid>` on the kernel command line (`cmdline.cfg`, signed by GRUB's enforced gpg key, like the root hash). Init reads the GPT of the disk under the verity root (dm-0's slave in sysfs), so a partition on any other disk is never considered, and the GPT name `nos-data` is never looked at.
 - No such partition (no `nos.data=`, UUID not in the root disk's GPT, mount fails): nothing is mounted, init logs `no data partition ...`, `/var/lib/nos` stays on the read-only root, so the writes that need it (ssh host key, NOS config) fail visibly. No tmpfs fallback.
 - Partition UUIDs and the filesystem UUIDs are fixed, so the image is reproducible.
@@ -22,18 +22,19 @@
 
 ## Release builds
 - Two key kinds under `<creds>/local/sign/`, told apart by the host-only marker file `KIND` (`dev` or `release`; never mounted, never in an image, so artifact hashes do not change). A missing marker means `dev`; a plain build still generates dev keys on first use.
-- A dev build refuses a `release` dir and a `--release` build refuses a `dev` dir, so release keys never sign a bring-up image.
+- A dev build refuses a `release` dir and a `--release` build refuses a `dev` dir, so release keys never sign a development image.
 - Make release keys once: `nos-build keygen --release --creds <dir>` (boot gpg key, IMA key and CA, Secure Boot cert, RANDSTRUCT seed; refuses an existing dir, never overwrites). Keep `<dir>` offline or on an HSM-backed host; whoever holds it can sign images. The release RANDSTRUCT layout differs from dev because the seed is per creds dir.
-- Build with `nos-build kernel|grub|boot|disk --release --creds <dir>` (`disk` also needs `--nos`). `--release` builds never create keys or the seed: anything missing fails the build.
-- `--release` refuses: no `--creds` or the default `image/`, `--rekey`, `all` (it builds a bring-up disk), `boot-test` (needs the private keys online; keeps using dev keys), and `disk` without `--nos`.
+- Build with `nos-build kernel|grub|boot|disk --release --creds <dir>` (`disk` also needs `--nos`), or everything at once with `nos-build release` (docs/release.md). `--release` builds never create keys or the seed: anything missing fails the build.
+- `--release` refuses: no `--creds` or the default `image/`, `--rekey`, `--dev`, `all`, `boot-test` (needs the private keys online; keeps using dev keys), and `disk` without `--nos`. `container --release` needs no creds.
 - Anti-rollback epoch: `nos-build disk` writes `nos.epoch=<image/epoch>` to the signed `cmdline.cfg` (a constant, so the image stays reproducible); init refuses a lower one than it stored (`docs/init.md`). Bump the committed `image/epoch` by hand for each security release.
 - `--release` also uses `<creds>/local/epoch`, the last epoch released with these keys: `image/epoch` below it refuses the build (downgrade), equal is a rebuild (reused, logged `epoch unchanged since the last release`), higher is used and recorded. It never writes `image/epoch`. Dev builds never read or write the record.
-- `boot::stage()` also checks the tree it built: no `/bin/bash`, `/bin/sh`, `/usr/bin/ssh-keygen`, `/etc/ssh/sshd_config`, `/root/.ssh/*`, root hash `!`, init built with `-DNOS`.
-- The release image is not boot-tested with its own keys (they stay offline); the same tree is covered by `boot-test --nos`.
+- `boot::stage()` also checks every prod tree it builds (release or not): nothing from the dev overlay (`DEV_FILES` in `src/boot.rs`: shell, `ssh-keygen`, `sshd_config`, busybox, `ip`, `tcpdump`, `pamtester`, `getent`, ...), no `dev.binaries` of the manifest, nothing under `/root/.ssh/`, root hash `!` and root shell `/bin/false`.
+- `nos-build release` boots a copy of the signed release disk with Secure Boot enrolled with the release certificate; the `disk --release` command alone does not.
 
 ## Tools
 - `mke2fs`, `debugfs` and `e2fsck` (e2fsprogs, buildenv SBOM). The verity tree is computed by `nos-build` itself (`src/disk.rs`); no cryptsetup.
 - Host: `mkfs.fat`, `mtools`, `sgdisk` for the ESP and the GPT.
 
 ## Test
-- `nos-build boot-test [--nos]` (`--nos` checks the image against the manifest and what runs, docs/rootfs.md): builds a disk with throwaway ssh credentials (and the real signing keys), boots it under QEMU/OVMF with Secure Boot on, checks the mounts (root `ro`, data `noexec`), that a file and the host key persist across a reboot, that GRUB refuses an edited `cmdline.cfg` with a stale signature, that a second disk with a partition named `nos-data` is ignored, that a `nos.data=` naming a partition of another disk makes init power off, that a lower `nos.epoch=` or a missing one is refused while a higher one boots, that a cmdline without `nos.data=` boots with `epoch not enforced`, and that a corrupted root partition is refused.
+- `nos-build boot-test --nos|--dev` builds a disk with throwaway ssh credentials (and the real signing keys), checks it offline against the manifest (modes, groups, capabilities) and boots it under QEMU/OVMF with Secure Boot on.
+- `--nos` (the prod image): docs/rootfs.md. `--dev`, through the serial shell and root ssh on port 2022: the dev tools run, checks the mounts (root `ro`, data `noexec`), that a file and the host key persist across a reboot, that GRUB refuses an edited `cmdline.cfg` with a stale signature, that a second disk with a partition named `nos-data` is ignored, that a `nos.data=` naming a partition of another disk makes init power off, that a lower `nos.epoch=` or a missing one is refused while a higher one boots, that a cmdline without `nos.data=` boots with `epoch not enforced`, and that a corrupted root partition is refused.

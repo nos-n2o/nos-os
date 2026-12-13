@@ -228,69 +228,139 @@ fn openssh(s: &mut Session, dest: &str, pam: Option<&str>) -> Res<()> {
     Ok(())
 }
 
-/// The rootfs content as a list of dir/file/slink lines (the source of the disk image's root tree; devtmpfs provides the device nodes). Credentials are build inputs, never in git:
-/// <creds>/authorized_keys (public keys) and optional <creds>/root.hash (sha512-crypt). Default is image/ (empty keys, root locked).
-/// `nos`: a `nos-build nos` work dir (<out>/nos). Everything NOS comes from the reviewed manifest (src/manifest.rs): its binaries and exactly
-/// the shared objects they need, ids, and init (-DNOS). `boot_test`: init also reports processes on the console; never a release.
-pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str, release: bool, boot_test: bool) -> Res<(Session, String, Vec<String>, Option<Manifest>)> {
-    if release && boot_test {
-        return Err("--release refused: the boot-test init hook".into());
+/// The dev image is the prod file list plus exactly these (templates: {w} rootfs work dir, {b} buildenv, {g} group `nos`).
+/// `release_check` refuses every destination listed here.
+const DEV_FILES: &[&str] = &[
+    "file /bin/bash {b}/bin/bash 0755 0 0",
+    "slink /bin/sh bash 0777 0 0",
+    "file /usr/bin/ssh-keygen {w}/ssh/usr/bin/ssh-keygen 0755 0 0",
+    "file /etc/ssh/sshd_config /src/image/dev/sshd_config 0600 0 0",
+    "file /root/.ssh/authorized_keys {w}/authorized_keys 0600 0 0",
+    "file /usr/bin/busybox {w}/dev/busybox 0755 0 0",
+    // only these applets
+    "slink /usr/bin/arping busybox 0777 0 0",
+    "slink /usr/bin/awk busybox 0777 0 0",
+    "slink /usr/bin/cat busybox 0777 0 0",
+    "slink /usr/bin/grep busybox 0777 0 0",
+    "slink /usr/bin/head busybox 0777 0 0",
+    "slink /usr/bin/rm busybox 0777 0 0",
+    "slink /usr/bin/sleep busybox 0777 0 0",
+    "slink /usr/bin/stat busybox 0777 0 0",
+    "slink /usr/bin/tail busybox 0777 0 0",
+    "slink /usr/bin/test busybox 0777 0 0",
+    "slink /usr/bin/timeout busybox 0777 0 0",
+    "slink /usr/bin/tr busybox 0777 0 0",
+    "slink /usr/bin/wc busybox 0777 0 0",
+    // a second copy, not a link: it carries cap_net_raw (PING_CAPS), for group nos only
+    "file /usr/bin/ping {w}/dev/busybox 0750 0 {g}",
+    "file /usr/sbin/ip {w}/dev/ip 0755 0 0",
+    "file /usr/bin/tcpdump {w}/dev/tcpdump 0755 0 0",
+    "file /usr/bin/pamtester {w}/dev/pamtester 0755 0 0",
+    "file /usr/bin/getent {w}/dev/getent 0755 0 0",
+];
+/// The dev image's `ping`: busybox's opens a raw socket only, and `isis` pings as user `nos`.
+const DEV_PING: (&str, u32) = ("/usr/bin/ping", 1 << 13);
+/// Entries of the common list that only a disk has (a container has no init, no IMA certificate, no devices and no root ssh).
+const DISK_ONLY: &[&str] = &["/dev", "/etc/keys", "/etc/keys/x509_ima.der", "/root/.ssh", "/root/.ssh/authorized_keys", "/sbin", "/sbin/init"];
+
+/// The destination of a `dir`/`file`/`slink` line.
+pub fn dest(line: &str) -> &str {
+    line.split(' ').nth(1).unwrap_or("")
+}
+
+/// Every file of the image that carries file capabilities: (path, capability bits).
+pub fn cap_files(m: &Manifest, dev: bool) -> Vec<(String, u32)> {
+    let mut v: Vec<(String, u32)> = m.binaries.iter().filter(|b| b.caps != 0).map(|b| (format!("/usr/local/bin/{}", b.name), b.caps)).collect();
+    if dev {
+        v.push((DEV_PING.0.into(), DEV_PING.1));
     }
-    let m = nos.map(|d| manifest::reviewed(Path::new(d), false)).transpose()?;
-    if let Some(m) = &m {
-        m.check_min_sysctls(&fs::read_to_string("init/init.c")?)?;
+    v
+}
+
+pub struct Stage {
+    pub s: Session,
+    /// SOURCE_DATE_EPOCH of the image.
+    pub epoch: String,
+    /// `dir path mode uid gid`, `file path source mode uid gid`, `slink path target mode uid gid`; sources are in the session.
+    pub list: Vec<String>,
+    /// The manifest the image was generated from; in a dev image its `binaries` include the `dev` ones.
+    pub manifest: Manifest,
+}
+
+/// The rootfs content, for the disk image (`keys` given) or for the container (None: no init, no keys, no creds).
+/// `work`: the `nos-build nos [--dev]` result (src/nos.rs). Everything NOS comes from the manifest (src/manifest.rs): its binaries and
+/// exactly the shared objects they need, ids, and init (-DNOS). `dev`: prod plus DEV_FILES and the manifest's dev binaries.
+/// Credentials are build inputs, never in git, and only the dev image has any: <creds>/authorized_keys and optional <creds>/root.hash
+/// (sha512-crypt). `boot_test`: init also reports processes on the console; never a release.
+pub fn stage(out: &str, creds: &str, work: &str, keys: Option<&str>, release: bool, boot_test: bool, dev: bool) -> Res<Stage> {
+    if release && (boot_test || dev) {
+        return Err("--release refused: the boot-test init hook and the dev image".into());
     }
+    let mut m = manifest::reviewed(Path::new(work), dev)?;
+    if dev {
+        let extra = m.dev_binaries.clone();
+        m.binaries.extend(extra);
+    }
+    m.check_min_sysctls(&fs::read_to_string("init/init.c")?)?;
     crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
     crate::fetch::fetch("sbom/rootfs.cdx.json", "cache")?;
+    if dev {
+        crate::fetch::fetch("sbom/dev.cdx.json", "cache")?;
+    }
     fs::create_dir_all(out)?;
-    let nos_host = nos.zip(m.as_ref()).map(|(d, m)| fs::canonicalize(format!("{d}/target/{}", m.build.profile)).map(|p| p.to_string_lossy().into_owned())).transpose().map_err(|e| format!("NOS build dir (run nos-build nos): {e}"))?;
-    let keydir = crate::sign::keys(keys, release)?.join("pub").to_string_lossy().into_owned();
-    let mut mounts = vec![(".", "/src", true), ("cache", "/cache", true), (keydir.as_str(), "/sign", true)];
-    if let Some(n) = &nos_host {
-        mounts.push((n.as_str(), "/nos-bin", true));
+    let bin_dir = crate::nos::bin_dir(work, dev, &m.build.profile);
+    let nos_host = fs::canonicalize(&bin_dir).map_err(|e| format!("{bin_dir} (run nos-build nos): {e}"))?.to_string_lossy().into_owned();
+    let keydir = keys.map(|k| crate::sign::keys(k, release).map(|d| d.join("pub").to_string_lossy().into_owned())).transpose()?;
+    let mut mounts = vec![(".", "/src", true), ("cache", "/cache", true), (nos_host.as_str(), "/nos-bin", true)];
+    if let Some(k) = &keydir {
+        mounts.push((k.as_str(), "/sign", true));
     }
     let mut s = Session::start(IMAGE, &mounts)?;
     let epoch = s.out(&["printenv", "SOURCE_DATE_EPOCH"])?;
     let w = "/build/rootfs";
-    crate::ui::begin("rootfs: init");
     s.run(&["rm", "-rf", w])?;
     s.run(&["mkdir", "-p", w])?;
 
-    let init_out = format!("{w}/init");
-    let mut cc = vec!["gcc", "-O2", "-static", "-Wall", "-Wextra", "-std=gnu11", "-ffile-prefix-map=/src=."];
-    let include = format!("-I{w}");
-    if let Some(m) = &m {
+    if keys.is_some() {
+        crate::ui::begin("rootfs: init");
+        let init_out = format!("{w}/init");
+        let include = format!("-I{w}");
         s.write_file(&format!("{w}/nos_manifest.h"), &m.init_header()?, "644")?;
-        cc.extend(["-DNOS", include.as_str()]);
+        let mut cc = vec!["gcc", "-O2", "-static", "-Wall", "-Wextra", "-std=gnu11", "-ffile-prefix-map=/src=.", "-DNOS", include.as_str()];
+        if boot_test {
+            cc.push("-DBOOT_TEST");
+        }
+        if dev {
+            cc.push("-DDEV"); // serial bash and root sshd; never set for a release (refused above)
+        }
+        cc.extend(["-o", init_out.as_str(), "/src/init/init.c"]);
+        s.run(&cc)?;
+        s.run(&["strip", "--strip-unneeded", &init_out])?;
     }
-    if boot_test {
-        cc.push("-DBOOT_TEST");
-    }
-    cc.extend(["-o", init_out.as_str(), "/src/init/init.c"]);
-    s.run(&cc)?;
-    s.run(&["strip", "--strip-unneeded", &format!("{w}/init")])?;
-    let mut roothash = String::new();
-    for f in ["image/local/root.hash".to_string(), format!("{creds}/root.hash")] {
-        if let Ok(h) = fs::read_to_string(&f) {
-            roothash = h.trim_end_matches('\n').to_string();
+
+    // prod: root has no password and no shell. dev without a hash: `*`, not `!` (OpenSSH without PAM refuses a `!` account even for keys)
+    let mut roothash = String::from("!");
+    if dev {
+        roothash = "*".into();
+        if keys.is_some() {
+            for f in ["image/local/root.hash".to_string(), format!("{creds}/root.hash")] {
+                if let Some(h) = fs::read_to_string(&f).ok().map(|h| h.trim_end_matches('\n').to_string()).filter(|h| !h.is_empty()) {
+                    roothash = h;
+                }
+            }
+            s.write_file(&format!("{w}/authorized_keys"), &fs::read_to_string(format!("{creds}/authorized_keys")).unwrap_or_default(), "600")?;
         }
     }
-    let roothash = if roothash.is_empty() || nos.is_some() { "!" } else { &roothash };
     s.write_file(&format!("{w}/shadow"), &format!("root:{roothash}:20000:0:99999:7:::\nsshd:!:20000:0:99999:7:::\n"), "600")?;
-    s.write_file(&format!("{w}/authorized_keys"), &if nos.is_some() { fs::read_to_string(format!("{creds}/authorized_keys")).unwrap_or_default() } else { fs::read_to_string(format!("{creds}/authorized_keys"))? }, "600")?; // NOS images ship no root ssh keys, so a release creds dir needs none
-    let pam = if nos.is_some() {
-        crate::ui::begin("rootfs: linux-pam");
-        linux_pam(&mut s, "/build/pam-src", &format!("{w}/pam"))?;
-        Some(format!("{w}/pam"))
-    } else {
-        None
-    };
+    crate::ui::begin("rootfs: linux-pam");
+    linux_pam(&mut s, "/build/pam-src", &format!("{w}/pam"))?;
     crate::ui::begin("rootfs: openssh");
-    openssh(&mut s, &format!("{w}/ssh"), pam.as_deref())?;
+    openssh(&mut s, &format!("{w}/ssh"), Some(&format!("{w}/pam")))?;
+    if dev {
+        crate::dev::build(&mut s, w)?;
+    }
 
-    let mut l = vec![
-        "dir /dev 0755 0 0".to_string(),
-    ];
+    let mut l = vec!["dir /dev 0755 0 0".to_string()];
     for d in ["proc", "sys", "run", "bin", "etc", "etc/ssh", "usr", "usr/bin", "usr/sbin", "usr/libexec", "var", "var/empty", "var/lib"] {
         l.push(format!("dir /{d} 0755 0 0"));
     }
@@ -302,70 +372,81 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str, release: boo
     l.push(format!("file /lib/libcrypto.so.3 {BUILDENV}/lib/libcrypto.so.3 0755 0 0"));
     l.push(format!("file /lib/libz.so.1.3.1 {BUILDENV}/lib/libz.so.1.3.1 0755 0 0"));
     l.push("slink /lib/libz.so.1 libz.so.1.3.1 0777 0 0".into());
-    if nos.is_none() {
-        // bring-up only: NOS images have no shell, no root login and no ssh outside nos-sshd
-        l.push(format!("file /bin/bash {BUILDENV}/bin/bash 0755 0 0"));
-        l.push("slink /bin/sh bash 0777 0 0".into());
-        l.push(format!("file /usr/bin/ssh-keygen {w}/ssh/usr/bin/ssh-keygen 0755 0 0"));
-        l.push("file /etc/ssh/sshd_config /src/image/etc/ssh/sshd_config 0600 0 0".into());
-        l.push(format!("file /root/.ssh/authorized_keys {w}/authorized_keys 0600 0 0"));
-    }
     l.push(format!("file /usr/sbin/sshd {w}/ssh/usr/sbin/sshd 0755 0 0"));
     l.push(format!("file /usr/libexec/sshd-session {w}/ssh/usr/libexec/sshd-session 0755 0 0"));
     l.push(format!("file /usr/libexec/sshd-auth {w}/ssh/usr/libexec/sshd-auth 0755 0 0"));
-    if let Some(m) = &m {
-        for d in ["usr/local", "usr/local/bin"] {
-            l.push(format!("dir /{d} 0755 0 0"));
-        }
-        // PAM: libpam, the one module (NOS's pam_nos.so, from the payload below), its stack, and `nos` as the login shell of NOS users
-        let libpam = s.out(&["readlink", "-f", &format!("{w}/pam/lib/libpam.so.0")])?;
-        s.run(&["cp", libpam.trim(), &format!("{w}/libpam.so.0")])?;
-        s.run(&["strip", "--strip-unneeded", &format!("{w}/libpam.so.0")])?;
-        l.push(format!("file /lib/libpam.so.0 {w}/libpam.so.0 0755 0 0"));
-        l.push("dir /lib/security 0755 0 0".into());
-        s.run(&["strip", "--strip-unneeded", &format!("{w}/pam/lib/security/pam_permit.so")])?;
-        l.push(format!("file /lib/security/pam_permit.so {w}/pam/lib/security/pam_permit.so 0755 0 0"));
-        l.extend(["dir /etc/pam.d 0755 0 0", "file /etc/pam.d/nos-sshd /src/image/etc/pam.d/nos-sshd 0644 0 0", "slink /usr/bin/nos /usr/local/bin/nos 0777 0 0"].map(String::from));
-        l.extend(nos_payload(&mut s, w, m)?); // needs /lib/security above
-        for (path, target) in &m.links {
-            l.push(format!("slink {path} {target} 0777 0 0"));
-        }
+    for d in ["usr/local", "usr/local/bin"] {
+        l.push(format!("dir /{d} 0755 0 0"));
     }
-    l.push("dir /var/lib/nos 0755 0 0".into()); // mount point of the persistent data partition (disk boot), else plain rootfs
+    // PAM: libpam, the one module (NOS's pam_nos.so, from the payload below), its stack, and `nos` as the login shell of NOS users
+    let libpam = s.out(&["readlink", "-f", &format!("{w}/pam/lib/libpam.so.0")])?;
+    s.run(&["cp", libpam.trim(), &format!("{w}/libpam.so.0")])?;
+    s.run(&["strip", "--strip-unneeded", &format!("{w}/libpam.so.0")])?;
+    l.push(format!("file /lib/libpam.so.0 {w}/libpam.so.0 0755 0 0"));
+    l.push("dir /lib/security 0755 0 0".into());
+    s.run(&["strip", "--strip-unneeded", &format!("{w}/pam/lib/security/pam_permit.so")])?;
+    l.push(format!("file /lib/security/pam_permit.so {w}/pam/lib/security/pam_permit.so 0755 0 0"));
+    l.extend(["dir /etc/pam.d 0755 0 0", "file /etc/pam.d/nos-sshd /src/image/etc/pam.d/nos-sshd 0644 0 0", "slink /usr/bin/nos /usr/local/bin/nos 0777 0 0"].map(String::from));
+    l.extend(nos_payload(&mut s, w, &m)?); // needs /lib/security above
+    for (path, target) in &m.links {
+        l.push(format!("slink {path} {target} 0777 0 0"));
+    }
+    l.push("dir /var/lib/nos 0755 0 0".into()); // mount point of the persistent data partition (disk boot)
     l.push(format!("file /etc/shadow {w}/shadow 0600 0 0"));
-    for f in ["passwd", "group", "shells"] {
-        if let Some(m) = &m {
-            // NOS images: the manifest's users and groups next to root and sshd; root has no shell and no password; /etc/shells is only `nos`
-            let extra = match f { "passwd" => m.passwd(), "group" => m.group_lines(), _ => String::new() };
-            let base = if f == "shells" { "/usr/bin/nos\n".to_string() } else { fs::read_to_string(format!("image/etc/{f}"))?.replace("/bin/bash", "/bin/false") };
-            s.write_file(&format!("{w}/{f}"), &(base + &extra), "644")?;
-            l.push(format!("file /etc/{f} {w}/{f} 0644 0 0"));
-        } else {
-            l.push(format!("file /etc/{f} /src/image/etc/{f} 0644 0 0"));
-        }
+    // the manifest's users and groups next to root and sshd; prod: root has no shell and /etc/shells is only `nos`; dev adds bash and `nobody`
+    let read = |f: &str| fs::read_to_string(format!("image/etc/{f}"));
+    let (nobody_u, nobody_g) = if dev { ("nobody:x:65534:65534:nobody:/nonexistent:/bin/false\n", "nobody:x:65534:\n") } else { ("", "") };
+    let passwd = if dev { read("passwd")? } else { read("passwd")?.replace("/bin/bash", "/bin/false") } + &m.passwd() + nobody_u;
+    // Docker's devpts is `gid=5,mode=620`: without group `tty`, sshd wants 0600 and chmods the pty, which needs CAP_FOWNER (not in the
+    // container's contract) and ends the login. On disk, sshd has every capability.
+    let tty = if keys.is_none() { "tty:x:5:\n" } else { "" };
+    let group = read("group")? + &m.group_lines() + nobody_g + tty;
+    let shells = if dev { "/usr/bin/nos\n/bin/bash\n" } else { "/usr/bin/nos\n" };
+    for (f, text) in [("passwd", passwd.as_str()), ("group", &group), ("shells", shells)] {
+        s.write_file(&format!("{w}/{f}"), text, "644")?;
+        l.push(format!("file /etc/{f} {w}/{f} 0644 0 0"));
     }
-    if release {
-        release_check(&l, nos.is_some(), roothash)?;
+    if dev {
+        let gid = m.gid.to_string();
+        l.extend(DEV_FILES.iter().map(|t| t.replace("{w}", w).replace("{b}", BUILDENV).replace("{g}", &gid)));
     }
-    Ok((s, epoch, l, m))
+    if keys.is_none() {
+        l = container_list(l, &m);
+    }
+    if !dev {
+        let names: Vec<&str> = m.dev_binaries.iter().map(|b| b.name.as_str()).collect();
+        release_check(&l, &passwd, &roothash, &names)?;
+    }
+    Ok(Stage { s, epoch, list: l, manifest: m })
 }
 
-/// A release tree must be a NOS image: no bring-up shell, no root ssh, no root password, init built with -DNOS (only `nos.is_some()` adds that flag).
-fn release_check(l: &[String], init_nos: bool, roothash: &str) -> Res<()> {
+/// The disk list without what only a disk has, and with the manifest's directories baked with owner and mode (on disk, init creates them).
+fn container_list(l: Vec<String>, m: &Manifest) -> Vec<String> {
+    let mut l: Vec<String> = l.into_iter().filter(|x| !DISK_ONLY.contains(&dest(x)) && !m.dirs.iter().any(|d| d.path == dest(x))).collect();
+    l.extend(m.dirs.iter().map(|d| format!("dir {} {:04o} {} {}", d.path, d.mode, d.uid, d.gid)));
+    l
+}
+
+/// A prod tree (every build without `--dev`, so every release): nothing from the dev overlay, no dev binary, no root shell or password.
+fn release_check(l: &[String], passwd: &str, roothash: &str, dev_binaries: &[&str]) -> Res<()> {
     let mut bad = vec![];
-    if !init_nos {
-        bad.push("init not built with -DNOS (--nos missing)".to_string());
-    }
     if roothash != "!" {
-        bad.push("root has a password hash".into());
+        bad.push("root has a password hash".to_string());
+    }
+    let shell = passwd.lines().find(|x| x.starts_with("root:")).and_then(|x| x.rsplit(':').next()).unwrap_or("");
+    if shell != "/bin/false" {
+        bad.push(format!("root's shell is {shell:?}"));
     }
     for e in l {
-        let p = e.split(' ').nth(1).unwrap_or("");
-        if ["/bin/bash", "/bin/sh", "/usr/bin/ssh-keygen", "/etc/ssh/sshd_config"].contains(&p) || p.starts_with("/root/.ssh/") {
-            bad.push(format!("bring-up entry {p}"));
+        let p = dest(e);
+        if DEV_FILES.iter().any(|d| dest(d) == p)
+            || dev_binaries.iter().any(|n| p == format!("/usr/local/bin/{n}"))
+            || p.starts_with("/root/.ssh/")
+        {
+            bad.push(format!("dev entry {p}"));
         }
     }
-    if bad.is_empty() { Ok(()) } else { Err(format!("--release refused: {}", bad.join(", ")).into()) }
+    if bad.is_empty() { Ok(()) } else { Err(format!("release refused: {}", bad.join(", ")).into()) }
 }
 
 #[cfg(test)]
@@ -375,14 +456,38 @@ mod tests {
     #[test]
     fn release_check_trips() {
         let ok = vec!["dir /root/.ssh 0700 0 0".to_string(), "file /sbin/init /x 0755 0 0".into()];
-        assert!(release_check(&ok, true, "!").is_ok());
-        assert!(release_check(&ok, false, "!").is_err());
-        assert!(release_check(&ok, true, "$6$x").is_err());
-        for p in ["/bin/bash", "/bin/sh", "/usr/bin/ssh-keygen", "/etc/ssh/sshd_config", "/root/.ssh/authorized_keys"] {
+        let pw = "root:x:0:0:root:/root:/bin/false\n";
+        let stubs = ["nos-rtr-stub"];
+        assert!(release_check(&ok, pw, "!", &stubs).is_ok());
+        assert!(release_check(&ok, pw, "$6$x", &stubs).is_err());
+        assert!(release_check(&ok, pw, "*", &stubs).is_err());
+        assert!(release_check(&ok, "root:x:0:0:root:/root:/bin/bash\n", "!", &stubs).is_err());
+        assert!(release_check(&ok, "", "!", &stubs).is_err());
+        let refused = |line: String| {
             let mut l = ok.clone();
-            l.push(format!("file {p} /x 0755 0 0"));
-            assert!(release_check(&l, true, "!").is_err(), "{p}");
+            l.push(line);
+            release_check(&l, pw, "!", &stubs).is_err()
+        };
+        for t in DEV_FILES {
+            assert!(refused(t.to_string()), "{t}");
         }
+        for p in ["/bin/bash", "/bin/sh", "/usr/bin/ssh-keygen", "/etc/ssh/sshd_config", "/usr/sbin/ip", "/usr/bin/ping"] {
+            assert!(refused(format!("file {p} /x 0755 0 0")), "{p}");
+        }
+        assert!(refused("file /root/.ssh/id /x 0600 0 0".into()));
+        assert!(refused("file /usr/local/bin/nos-rtr-stub /x 0755 0 0".into()));
+        assert!(!refused("file /usr/local/bin/nos-ribd /x 0755 0 0".into()));
+    }
+
+    #[test]
+    fn container_has_no_disk_entries() {
+        let m = manifest::parse(&fs::read_to_string(manifest::REVIEWED).unwrap()).unwrap();
+        let mut l: Vec<String> = DISK_ONLY.iter().map(|p| format!("dir {p} 0755 0 0")).collect();
+        l.extend(["dir /run 0755 0 0", "dir /var/lib/nos 0755 0 0", "dir /tmp 1777 0 0"].map(String::from));
+        let c = container_list(l, &m);
+        assert!(!c.iter().any(|x| DISK_ONLY.contains(&dest(x))));
+        assert!(c.contains(&"dir /var/lib/nos 0750 990 991".to_string()) && c.contains(&"dir /run/nos 1770 990 991".to_string()));
+        assert_eq!(c.iter().filter(|x| dest(x) == "/var/lib/nos").count(), 1);
     }
 }
 

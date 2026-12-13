@@ -1,5 +1,8 @@
 //! nos-build: host-side build driver. Orchestrates from outside the containers; nothing of it goes into an image.
 mod boot;
+mod container;
+mod dev;
+mod release;
 mod disk;
 mod sb;
 mod sign;
@@ -20,7 +23,7 @@ mod ui;
 use sbom::Res;
 
 const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the repo root; -v streams the full build output)
-  all         [--out D] [--creds C]            whole build, in order (everything below); boot-test is separate
+  all         [--out D] [--creds C]            toolchain to kernel + GRUB, in order; images (disk, container) and tests are separate
   builder                                      the Debian bootstrap image
   toolchain   [--out D]                        musl GCC (builds the builder first)
   verify      [--out D]                        compile static C/C++ with the toolchain, check no dynamic deps
@@ -29,19 +32,23 @@ const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the r
   image       [--out D] [--bout D]             the shipped nos-os-buildenv image
   kernel | grub [--out D] [--creds C]            offline in nos-os-buildenv, into <out>/boot (grub embeds the boot signing key)
   boot        [--out D] [--creds C]            kernel + grub + SHA256SUMS
-  disk        [--out D] [--creds C] [--nos]   GPT disk image: signed ESP, dm-verity ext4 root, persistent ext4 data (needs boot first)
+  disk        --nos|--dev [--out D] [--creds C]  GPT disk image: signed ESP, dm-verity ext4 root, persistent ext4 data (needs boot, nos)
+  container   [--dev] [--out D]                the same tree as a container image archive (docs/container.md; no keys, no creds; needs nos)
+  container-test [--out D]                     load the prod archive and check it under the documented run contract (host docker)
   keygen      --release --creds C              make the release keys + RANDSTRUCT seed (refuses an existing dir; keep it offline); docs/disk.md
-  boot-test   [--out D] [--creds C] [--nos]                      QEMU/OVMF boot, login, persistence, tamper tests on the disk image (needs host qemu, OVMF, mtools, ...)
+  boot-test   --nos|--dev [--out D] [--creds C]  QEMU/OVMF boot, login, persistence, tamper tests on the disk image (needs host qemu, OVMF, mtools, ...)
+  release     vX.Y.Z --creds C [--src URL|DIR] [--out D]  build, test (NOS e2e suite included) and write <out>/release/vX.Y.Z; docs/release.md
   rust        [--out D] [--upto V]              Rust compiler chain (in progress: mrustc -> rustc 1.90.0); docs/rust.md
-  nos         [--out D] [--src ../nos]           build NOS offline with the image's Rust, as its packaging/manifest.json says (vendored on the host)
+  nos         [--dev] [--out D] [--src ../nos]   build NOS offline with the image's Rust, as its packaging/manifest.json says (vendored on the host)
   rust-smoke  [--out D]                        offline aws-lc-rs crate build with the image's rustc (vendored on the host)
   kernel-smoke                                 kernel host tools build inside the shipped image
   repro                                        toolchain built under bookworm and trixie: hashes must match
   sbom-update [--apply] [--only NAME]          list (or apply) newer upstream releases of the SBOM components
   fetch [sbom [dir]] | sbom-bump <name> <version>   fetch checks hash and upstream signature
   verify-sbom                                  fetch and check every component of every SBOM (hash + signature)
+--nos: the prod image. --dev: prod plus the dev overlay (shell, root ssh, debugging and test tools); never a release.
 --release (kernel|grub|boot|disk): sign with release keys only (made by keygen, never created by a build); needs an explicit --creds other than image/;
-  disk also needs --nos and refuses a tree with bash, sh, ssh-keygen, root ssh or a root password. Not for all or boot-test.
+  disk needs --nos. --release container: same tree checks, no keys. Not for all or boot-test. --dev --release is refused.
 --rekey (kernel|grub|boot|all|disk): drop <creds>/local/sign first, so new signing keys are made; kernel, grub and disk must then all be rebuilt.
 Defaults: --out out, --creds image. --base/--suite override the builder image pinned in docker/builder.Dockerfile.";
 
@@ -49,16 +56,30 @@ fn opt<'a>(a: &'a [String], k: &str) -> Option<&'a str> {
     a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).map(String::as_str)
 }
 
+/// Fetch and check (hash and signature) every component of every SBOM.
+fn verify_sbom() -> Res<()> {
+    for f in ["toolchain", "buildenv", "boot", "rootfs", "rust", "dev"] {
+        fetch::fetch(&format!("sbom/{f}.cdx.json"), "cache")?;
+    }
+    Ok(())
+}
+
 fn dispatch(a: &[String]) -> Res<()> {
     let out = opt(a, "--out").unwrap_or("out");
-    // --nos: put the NOS daemons (nos-build nos) into the disk image
-    let nos_dir = a.iter().any(|x| x == "--nos").then(|| format!("{out}/nos"));
+    let dev = a.iter().any(|x| x == "--dev");
+    let nos = a.iter().any(|x| x == "--nos");
     let bout = opt(a, "--bout").map(String::from).unwrap_or(format!("{out}/passB"));
     let creds = opt(a, "--creds").unwrap_or("image");
     let release = a.iter().any(|x| x == "--release");
     let (base, suite) = (opt(a, "--base"), opt(a, "--suite"));
     let boot_dir = format!("{out}/boot");
-    if a.iter().any(|x| x == "--release") {
+    if matches!(a[0].as_str(), "disk" | "boot-test") && nos == dev {
+        return Err(format!("{} needs exactly one of --nos (prod) or --dev", a[0]).into());
+    }
+    if release && dev {
+        return Err("--dev --release: a dev image is never a release".into());
+    }
+    if release && a[0] != "container" {
         let cmd = a[0].as_str();
         if !matches!(cmd, "kernel" | "grub" | "boot" | "disk" | "keygen") {
             return Err(format!("--release is not for `{cmd}` (boot-test needs the private keys online; all builds a bring-up disk)").into());
@@ -66,9 +87,6 @@ fn dispatch(a: &[String]) -> Res<()> {
         sign::release_creds(opt(a, "--creds"))?;
         if a.iter().any(|x| x == "--rekey") {
             return Err("--release refuses --rekey".into());
-        }
-        if cmd == "disk" && nos_dir.is_none() {
-            return Err("disk --release needs --nos".into());
         }
     } else if a[0] == "keygen" {
         return Err("keygen needs --release (dev keys are made on first use)".into());
@@ -79,12 +97,7 @@ fn dispatch(a: &[String]) -> Res<()> {
     match a[0].as_str() {
         "keygen" => sign::keygen_release(creds),
         "fetch" => fetch::fetch(a.get(1).map_or("sbom/toolchain.cdx.json", |s| s), a.get(2).map_or("cache", |s| s)),
-        "verify-sbom" => {
-            for f in ["toolchain", "buildenv", "boot", "rootfs", "rust"] {
-                fetch::fetch(&format!("sbom/{f}.cdx.json"), "cache")?;
-            }
-            Ok(())
-        }
+        "verify-sbom" => verify_sbom(),
         "sbom-bump" => fetch::bump(a.get(1).ok_or(USAGE)?, a.get(2).ok_or(USAGE)?),
         "sbom-update" => image::sbom_update(out, a.iter().any(|x| x == "--apply"), opt(a, "--only")),
         "rust" => rust::bootstrap(out, base, suite, opt(a, "--upto")),
@@ -107,11 +120,14 @@ fn dispatch(a: &[String]) -> Res<()> {
         "kernel" => boot::kernel(&boot_dir, creds, release),
         "grub" => boot::grub(&boot_dir, creds, release),
         "boot" => image::boot(out, creds, release),
-        "disk" => disk::build(out, creds, nos_dir.as_deref(), creds, None, release, false),
-        "boot-test" => bootest::run_test(&boot_dir, nos_dir.as_deref(), creds),
+        "disk" => disk::build(out, creds, &nos::work(out, dev), creds, None, release, false, dev),
+        "container" => container::build(out, &nos::work(out, dev), release, dev),
+        "container-test" => container::test(out, &nos::work(out, false)),
+        "boot-test" => bootest::run_test(&boot_dir, &nos::work(out, dev), creds, dev),
+        "release" => release::release(a.get(1).ok_or(USAGE)?, opt(a, "--creds"), opt(a, "--src"), out),
         "kernel-smoke" => boot::smoke(),
         "rust-smoke" => rust::smoke(out),
-        "nos" => nos::build(out, opt(a, "--src").unwrap_or("../nos")),
+        "nos" => nos::build(out, opt(a, "--src").unwrap_or("../nos"), dev),
         "repro" => image::repro(base, suite),
         _ => Err(USAGE.into()),
     }

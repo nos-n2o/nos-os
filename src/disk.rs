@@ -55,19 +55,20 @@ fn run(c: &mut Command) -> Res<()> {
     if o.status.success() { Ok(()) } else { Err(format!("{:?}: {}", c.get_program(), String::from_utf8_lossy(&o.stderr)).into()) }
 }
 
-/// out: where the kernel and GRUB are (<out>/boot) and the image goes (<out>/disk/nos.img).
+/// out: where the kernel and GRUB are (<out>/boot) and the image goes (<out>/disk/nos.img, dev: <out>/disk-dev/nos.img).
 /// `unsigned`: test hook, a path (relative, no leading /) left without an IMA signature. `boot_test`: test hook, init reports processes.
-/// `keys`: the creds dir whose local/sign key GRUB was built with (nos-build boot); `creds`: ssh keys and root hash for the rootfs.
-pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Option<&str>, release: bool, boot_test: bool) -> Res<()> {
+/// `keys`: the creds dir whose local/sign key GRUB was built with (nos-build boot); `creds`: the dev image's ssh keys and root hash.
+/// `work`: the `nos-build nos [--dev]` result.
+pub fn build(out: &str, creds: &str, work: &str, keys: &str, unsigned: Option<&str>, release: bool, boot_test: bool, dev: bool) -> Res<()> {
     let boot_dir = Path::new(out).join("boot");
     for f in ["bzImage", "grubx64.efi"] {
         if !boot_dir.join(f).exists() {
             return Err(format!("{}: run nos-build boot first", boot_dir.join(f).display()).into());
         }
     }
-    let dir = Path::new(out).join("disk");
+    let dir = Path::new(out).join(if dev { "disk-dev" } else { "disk" });
     fs::create_dir_all(&dir)?;
-    let (s, epoch, l, manifest) = boot::stage(&dir.to_string_lossy(), creds, nos, keys, release, boot_test)?;
+    let boot::Stage { s, epoch, list: l, manifest } = boot::stage(&dir.to_string_lossy(), creds, work, Some(keys), release, boot_test, dev)?;
 
     ui::begin("disk: root tree");
     let root = "/build/root";
@@ -96,10 +97,10 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Op
         "-E", &format!("root_owner=0:0,hash_seed={},lazy_itable_init=0", uuid(0x12)), "-d", root, sys])?;
     // xattrs, set offline with debugfs: file capabilities (NOS daemons) and, on every executable and shared object, the IMA signature
     let mut cmds = String::new();
-    for (i, b) in manifest.iter().flat_map(|m| &m.binaries).filter(|b| b.caps != 0).enumerate() {
+    for (i, (path, caps)) in boot::cap_files(&manifest, dev).iter().enumerate() {
         let blob = format!("/build/cap{i}");
-        s.write_bytes(&blob, &cap_blob(b.caps), "644")?;
-        cmds += &format!("ea_set -f {blob} /usr/local/bin/{} security.capability\n", b.name);
+        s.write_bytes(&blob, &cap_blob(*caps), "644")?;
+        cmds += &format!("ea_set -f {blob} {path} security.capability\n");
     }
     ui::begin("disk: IMA signatures");
     let keyhome = crate::sign::keys(keys, release)?;
@@ -126,14 +127,12 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Op
     mk(&[SBIN_DEBUGFS, "-w", "-f", "/build/debugfs.cmds", sys])?;
     let data = "/build/data.ext4";
     s.run(&["truncate", "-s", &(DATA_MB * MB).to_string(), data])?;
-    // NOS images: /var/lib/nos is the watchdog's, as the manifest says
-    let state = manifest.as_ref().map(|m| m.dir("/var/lib/nos")).transpose()?;
-    let owner = state.map_or("0:0".into(), |d| format!("{}:{}", d.uid, d.gid));
+    // /var/lib/nos is the watchdog's, as the manifest says
+    let state = manifest.dir("/var/lib/nos")?;
+    let owner = format!("{}:{}", state.uid, state.gid);
     mk(&[SBIN_MKE2FS, "-q", "-t", "ext4", "-b", "4096", "-L", "nos-data", "-U", &uuid(0x13), "-m", "1",
         "-E", &format!("root_owner={owner},hash_seed={},lazy_itable_init=0,lazy_journal_init=0", uuid(0x13)), data])?;
-    if let Some(d) = state {
-        mk(&[SBIN_DEBUGFS, "-w", "-R", &format!("set_inode_field <2> mode 04{:04o}", d.mode), data])?; // mke2fs cannot set the root's mode
-    }
+    mk(&[SBIN_DEBUGFS, "-w", "-R", &format!("set_inode_field <2> mode 04{:04o}", state.mode), data])?; // mke2fs cannot set the root's mode
     s.run(&[SBIN_E2FSCK, "-fn", sys])?;
     s.fetch_file(sys, &dir.join("system.ext4"))?;
     s.fetch_file(data, &dir.join("data.ext4"))?;

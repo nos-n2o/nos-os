@@ -23,7 +23,7 @@
 - Rebuilt twice: kernel files identical (the kernel hashes include the lockdown/Yama/IOMMU config of issue #2). Cross-chain (bookworm vs trixie) equality was checked for the initramfs on this config, and for the kernel and GRUB on the config before the userspace options were added; the toolchain and buildenv inputs are identical across chains, so the same result is expected.
 
 ## Booted
-- `nos-build boot-test` builds the disk image with throwaway credentials and boots it under OVMF in QEMU (see `docs/disk.md`): GRUB signature check, kernel, init, serial login, ssh, persistence, tamper refusal.
+- `nos-build boot-test --nos|--dev` builds the disk image with throwaway credentials and boots it under OVMF in QEMU (see `docs/disk.md`): GRUB signature check, kernel, init, serial login, ssh, persistence, tamper refusal.
 
 ## Not done yet
 - No installer for the disk image; Secure Boot keys are enrolled only in the QEMU test.

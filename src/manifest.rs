@@ -9,7 +9,7 @@ use std::{fs, path::Path};
 pub const REVIEWED: &str = "image/nos-manifest.json";
 const PAM: &str = "image/etc/pam.d/nos-sshd";
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Binary {
     pub name: String,
     pub caps: u32,
@@ -62,6 +62,11 @@ pub struct Manifest {
     pub kernel_symbols: Vec<String>,
     pub kernel_min: String,
     pub build: Build,
+    /// The dev image only: what the `dev` section adds (release builds refuse these names).
+    pub dev_binaries: Vec<Binary>,
+    /// `host.container_capabilities`: what a container runtime must allow (docs/container.md).
+    pub container_caps: Vec<String>,
+    pub dev_features_file: String,
 }
 
 const CAPS: &[(&str, u32)] = &[("chown", 0), ("kill", 5), ("setgid", 6), ("setuid", 7), ("net_bind_service", 10), ("net_admin", 12), ("net_raw", 13), ("sys_time", 25)];
@@ -126,8 +131,8 @@ pub fn parse(text: &str) -> Res<Manifest> {
         users.push((name(u, "users")?, num(id, "users")?));
     }
     users.sort_by_key(|u| u.1);
-    // root and sshd (74) are the image's own passwd entries; `nos` (uid 991) shares its number with group `nos` by design
-    let mut seen = std::collections::BTreeSet::from([0, 74]);
+    // root, tty (5, container only) and sshd (74) are the image's own entries; `nos` (uid 991) shares its number with group `nos` by design
+    let mut seen = std::collections::BTreeSet::from([0, 5, 74]);
     if seen.contains(&gid) || users.iter().any(|u| !seen.insert(u.1) || ["root", "sshd"].contains(&u.0.as_str())) {
         return Err("manifest: users/group: an id or name is used twice (or is root's or sshd's)".into());
     }
@@ -150,27 +155,41 @@ pub fn parse(text: &str) -> Res<Manifest> {
         }
     };
 
-    let mut binaries = vec![];
-    for (n, b) in obj(&root["binaries"], "binaries")? {
-        let (n, e) = (name(n, "binaries")?, obj(b, "a binary")?);
-        known(e, &["caps", "mode", "group", "libc"], &n)?;
-        if !musl(e) {
-            continue;
-        }
-        let mut caps = 0;
-        if let Some(l) = e.get("caps") {
-            for c in list(l, "caps")? {
-                let bit = CAPS.iter().find(|x| x.0 == c).ok_or_else(|| format!("manifest: {n}: unknown capability {c:?}"))?.1;
-                caps |= 1 << bit;
+    let parse_binaries = |v: &Value, what: &str| -> Res<Vec<Binary>> {
+        let mut binaries = vec![];
+        for (n, b) in obj(v, what)? {
+            let (n, e) = (name(n, what)?, obj(b, "a binary")?);
+            known(e, &["caps", "mode", "group", "libc"], &n)?;
+            if !musl(e) {
+                continue;
             }
+            let mut caps = 0;
+            if let Some(l) = e.get("caps") {
+                for c in list(l, "caps")? {
+                    let bit = CAPS.iter().find(|x| x.0 == c).ok_or_else(|| format!("manifest: {n}: unknown capability {c:?}"))?.1;
+                    caps |= 1 << bit;
+                }
+            }
+            let m = e.get("mode").map_or(Ok(0o755), |v| mode(v, &n))?;
+            let g = e.get("group").map_or(Ok(0), |v| gid_of(&safe(v, &n)?))?;
+            // a capability binary is for group nos only
+            if caps != 0 && m & 0o007 != 0 {
+                return Err(format!("manifest: {n}: file capabilities on a world-accessible binary").into());
+            }
+            binaries.push(Binary { name: n, caps, mode: m, gid: g });
         }
-        let m = e.get("mode").map_or(Ok(0o755), |v| mode(v, &n))?;
-        let g = e.get("group").map_or(Ok(0), |v| gid_of(&safe(v, &n)?))?;
-        // a capability binary is for group nos only
-        if caps != 0 && m & 0o007 != 0 {
-            return Err(format!("manifest: {n}: file capabilities on a world-accessible binary").into());
-        }
-        binaries.push(Binary { name: n, caps, mode: m, gid: g });
+        Ok(binaries)
+    };
+    let binaries = parse_binaries(&root["binaries"], "binaries")?;
+    let dev = obj(&root["dev"], "dev")?;
+    known(dev, &["cargo_features", "binaries", "tools"], "dev")?;
+    let dev_binaries = parse_binaries(&root["dev"]["binaries"], "dev.binaries")?;
+    if dev_binaries.iter().any(|d| binaries.iter().any(|b| b.name == d.name)) {
+        return Err("manifest: a dev binary has the name of a prod one".into());
+    }
+    let dev_features_file = safe(&root["dev"]["cargo_features"], "dev.cargo_features")?;
+    if dev_features_file.starts_with('/') {
+        return Err("manifest: dev.cargo_features is not relative".into());
     }
 
     let mut modules = vec![];
@@ -255,6 +274,9 @@ pub fn parse(text: &str) -> Res<Manifest> {
         binaries, modules, group, gid, users, own_group, dirs, entry_uid, entry_argv, sysctls, min_sysctls, links, kernel_symbols,
         kernel_min: safe(&root["kernel"]["min_version"], "min_version")?,
         build,
+        dev_binaries,
+        dev_features_file,
+        container_caps: list(&root["host"]["container_capabilities"], "host.container_capabilities")?,
     })
 }
 
@@ -389,7 +411,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nos-manifest-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("nos_manifest.h"), parse(&committed()).unwrap().init_header().unwrap()).unwrap();
-        for flags in [&["-DNOS"][..], &["-DNOS", "-DBOOT_TEST"], &[]] {
+        for flags in [&["-DNOS"][..], &["-DNOS", "-DBOOT_TEST"], &["-DNOS", "-DDEV"]] {
             let o = std::process::Command::new("gcc").args(["-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-I"]).arg(&dir).args(flags).arg("init/init.c").output()
                 .expect("host gcc is required for this test");
             assert!(o.status.success(), "{flags:?}\n{}", String::from_utf8_lossy(&o.stderr));

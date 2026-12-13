@@ -24,6 +24,9 @@ struct T {
     stale_sig: bool, // boot_vm leaves cmdline.cfg.sig as it is (invalid after the edit)
     base_cmd: String,
     nos: bool, // serial login is `nos`, not bash
+    ssh_port: u16, // the guest port of root's sshd (dev images)
+    pristine: bool, // the image is a release: its ESP is never touched, Secure Boot is enrolled with the release certificate
+    report: bool, // init was built with -DBOOT_TEST (process and machine-id reports)
     hostile: Option<PathBuf>, // a second disk with a partition named nos-data (not ours): init must never mount it
     nic2: bool, // a second NIC (eth1, 10.0.3.0/24) whose port 22 is forwarded to `port2`: where nos-sshd listens
     dir: PathBuf,
@@ -114,71 +117,18 @@ impl T {
         }
     }
 
-    /// Type `lines` into the console over one connection, answering the shell's cursor-position query (ESC[6n) like a real terminal, one line per `ms[i]` ms.
-    fn serial_drive(&self, lines: &[(&str, u64)]) -> Res<()> {
-        let r = UnixStream::connect(self.dir.join("ser.sock"))?;
-        let mut w = r.try_clone()?;
-        let mut ans = r.try_clone()?;
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let st = stop.clone();
-        let mut r = r;
-        r.set_read_timeout(Some(Duration::from_millis(100)))?;
-        let h = std::thread::spawn(move || {
-            let (mut buf, mut acc) = ([0u8; 4096], Vec::<u8>::new());
-            while !st.load(std::sync::atomic::Ordering::Relaxed) {
-                if let Ok(n) = std::io::Read::read(&mut r, &mut buf) {
-                    if n == 0 { break; }
-                    acc.extend(&buf[..n]); // the 115200 baud console splits the 4-byte query across reads
-                    if acc.windows(4).any(|x| x == b"\x1b[6n") {
-                        let _ = ans.write_all(b"\x1b[24;1R");
-                        acc.clear();
-                    }
-                    let keep = acc.len().saturating_sub(3);
-                    acc.drain(..keep);
-                }
-            }
-        });
-        for (l, ms) in lines {
-            w.write_all(format!("{l}\n").as_bytes())?;
-            sleep(Duration::from_millis(*ms));
-        }
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        let _ = h.join();
-        Ok(())
+    /// Type `lines` into the console over one connection, one line per `ms[i]` ms.
+    fn serial_drive(&self, lines: &[(String, u64)]) -> Res<()> {
+        drive(UnixStream::connect(self.dir.join("ser.sock"))?, lines)
     }
 
     fn port2(&self) -> u32 {
         self.port.parse::<u32>().unwrap_or(2222) + 1
     }
 
-    /// An interactive ssh login as `user` with `pw` (askpass) to the second NIC's forward: `input` is typed into the session, whatever it prints comes back.
+    /// An interactive ssh login as a NOS user to the second NIC's forward (nos-sshd).
     fn ssh_shell(&self, user: &str, pw: &str, input: &str) -> String {
-        let me = std::env::current_exe().unwrap().to_string_lossy().into_owned();
-        let mut c = Command::new("ssh");
-        c.args(["-tt", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=10", "-o", "PreferredAuthentications=keyboard-interactive,password", "-o", "PubkeyAuthentication=no", "-o", "NumberOfPasswordPrompts=1", "-p", &self.port2().to_string()])
-            .arg(format!("{user}@127.0.0.1")).envs([("SSH_ASKPASS", me.as_str()), ("SSH_ASKPASS_REQUIRE", "force"), ("NOS_ASKPASS_PW", pw)])
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let Ok(mut ch) = c.spawn() else { return String::new() };
-        let mut si = ch.stdin.take().unwrap();
-        let input = input.to_string();
-        std::thread::spawn(move || {
-            sleep(Duration::from_secs(4)); // the shell prints its prompt first
-            for l in input.lines() {
-                let _ = si.write_all(format!("{l}\r").as_bytes());
-                sleep(Duration::from_millis(700));
-            }
-            sleep(Duration::from_secs(2));
-        });
-        let h = std::thread::spawn({ let mut o = ch.stdout.take().unwrap(); move || { let mut b = vec![]; let _ = std::io::Read::read_to_end(&mut o, &mut b); b } });
-        let he = std::thread::spawn({ let mut o = ch.stderr.take().unwrap(); move || { let mut b = vec![]; let _ = std::io::Read::read_to_end(&mut o, &mut b); b } });
-        for _ in 0..40 {
-            if ch.try_wait().ok().flatten().is_some() { break; }
-            sleep(Duration::from_millis(500));
-        }
-        let _ = ch.kill();
-        let _ = ch.wait();
-        let (o, e) = (h.join().unwrap_or_default(), he.join().unwrap_or_default());
-        format!("{}{}", String::from_utf8_lossy(&o), if std::env::var_os("BOOT_TEST_ONLY_SSH").is_some() { format!("\n[ssh stderr] {}", String::from_utf8_lossy(&e)) } else { String::new() })
+        ssh_session("127.0.0.1", self.port2(), user, pw, input)
     }
 
     fn key(&self) -> String {
@@ -205,20 +155,22 @@ impl T {
             self.base_cmd = String::from_utf8_lossy(&o.stdout).trim().to_string();
         }
         // the kernel command line lives on the ESP; boot 2 appends nos.ip=. GRUB checks its signature, so sign the edit with the build key.
-        let cfg = if extra.is_empty() { self.base_cmd.clone() } else { self.base_cmd.replacen("rootwait", &format!("rootwait {extra}"), 1) };
-        fs::write(d.join("cmdline.cfg"), cfg + "\n")?;
-        run(Command::new("mcopy").args(["-o", "-i", &off, &p("cmdline.cfg"), "::/cmdline.cfg"]))?;
-        if !self.stale_sig {
-            crate::sign::sign(&crate::sign::key(&self.keys, false)?, &d.join("cmdline.cfg"))?;
-            run(Command::new("mcopy").args(["-o", "-i", &off, &p("cmdline.cfg.sig"), "::/cmdline.cfg.sig"]))?;
+        if !self.pristine {
+            let cfg = if extra.is_empty() { self.base_cmd.clone() } else { self.base_cmd.replacen("rootwait", &format!("rootwait {extra}"), 1) };
+            fs::write(d.join("cmdline.cfg"), cfg + "\n")?;
+            run(Command::new("mcopy").args(["-o", "-i", &off, &p("cmdline.cfg"), "::/cmdline.cfg"]))?;
+            if !self.stale_sig {
+                crate::sign::sign(&crate::sign::key(&self.keys, false)?, &d.join("cmdline.cfg"))?;
+                run(Command::new("mcopy").args(["-o", "-i", &off, &p("cmdline.cfg.sig"), "::/cmdline.cfg.sig"]))?;
+            }
         }
-        crate::sb::enroll(&crate::sb::keys(&crate::sign::keys(&self.keys, false)?, false)?, Path::new(VARS), &d.join("vars.fd"))?;
+        crate::sb::enroll(&crate::sb::keys(&crate::sign::keys(&self.keys, self.pristine)?, self.pristine)?, Path::new(VARS), &d.join("vars.fd"))?;
         let q = Command::new("qemu-system-x86_64")
-            .args(["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on", "-enable-kvm", "-cpu", "host", "-m", if self.nos { "1024" } else { "512" }, "-display", "none", "-no-reboot"])
+            .args(["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on", "-enable-kvm", "-cpu", "host", "-m", "1024", "-display", "none", "-no-reboot"])
             .args(["-drive", &format!("if=pflash,format=raw,readonly=on,file={OVMF}"), "-drive", &format!("if=pflash,format=raw,file={}", p("vars.fd"))])
             .args(["-drive", &format!("if=none,id=d0,format=raw,file={disk}"), "-device", "virtio-blk-pci,drive=d0"])
             .args(self.hostile.iter().flat_map(|h| ["-drive".to_string(), format!("if=none,id=d1,format=raw,file={}", h.display()), "-device".into(), "virtio-blk-pci,drive=d1".into()]))
-            .args(["-netdev", &format!("user,id=n0,hostfwd=tcp:127.0.0.1:{}-:22", self.port), "-device", "virtio-net-pci,netdev=n0", "-device", "virtio-rng-pci"])
+            .args(["-netdev", &format!("user,id=n0,hostfwd=tcp:127.0.0.1:{}-:{}", self.port, self.ssh_port), "-device", "virtio-net-pci,netdev=n0", "-device", "virtio-rng-pci"])
             .args(if self.nic2 { vec!["-netdev".to_string(), format!("user,id=n1,net=10.0.3.0/24,hostfwd=tcp:127.0.0.1:{}-:22", self.port2()), "-device".into(), "virtio-net-pci,netdev=n1".into()] } else { vec![] })
             .args(["-chardev", &format!("socket,id=s0,path={},server=on,wait=off,logfile={}", p("ser.sock"), p("serial.log")), "-serial", "chardev:s0"])
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
@@ -253,13 +205,90 @@ impl T {
     }
 }
 
+/// Type `lines` into a terminal stream (the serial console, or a `docker exec` tty), answering the shell's cursor-position query (ESC[6n)
+/// like a real terminal, one line per `ms[i]` ms.
+pub fn drive(r: UnixStream, lines: &[(String, u64)]) -> Res<()> {
+    let mut w = r.try_clone()?;
+    let mut ans = r.try_clone()?;
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let st = stop.clone();
+    let mut r = r;
+    r.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let h = std::thread::spawn(move || {
+        let (mut buf, mut acc) = ([0u8; 4096], Vec::<u8>::new());
+        while !st.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(n) = std::io::Read::read(&mut r, &mut buf) {
+                if n == 0 { break; }
+                acc.extend(&buf[..n]); // the 115200 baud console splits the 4-byte query across reads
+                if acc.windows(4).any(|x| x == b"\x1b[6n") {
+                    let _ = ans.write_all(b"\x1b[24;1R");
+                    acc.clear();
+                }
+                let keep = acc.len().saturating_sub(3);
+                acc.drain(..keep);
+            }
+        }
+    });
+    for (l, ms) in lines {
+        w.write_all(format!("{l}\r").as_bytes())?;
+        sleep(Duration::from_millis(*ms));
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = h.join();
+    Ok(())
+}
+
+/// An interactive ssh login as `user` with `pw` (askpass): `input` is typed into the session, whatever it prints comes back.
+pub fn ssh_session(host: &str, port: u32, user: &str, pw: &str, input: &str) -> String {
+    let me = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+    let mut c = Command::new("ssh");
+    c.args(["-tt", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=10", "-o", "PreferredAuthentications=keyboard-interactive,password", "-o", "PubkeyAuthentication=no", "-o", "NumberOfPasswordPrompts=1", "-p", &port.to_string()])
+        .arg(format!("{user}@{host}")).envs([("SSH_ASKPASS", me.as_str()), ("SSH_ASKPASS_REQUIRE", "force"), ("NOS_ASKPASS_PW", pw)])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let Ok(mut ch) = c.spawn() else { return String::new() };
+    let mut si = ch.stdin.take().unwrap();
+    let input = input.to_string();
+    std::thread::spawn(move || {
+        sleep(Duration::from_secs(4)); // the shell prints its prompt first
+        for l in input.lines() {
+            let _ = si.write_all(format!("{l}\r").as_bytes());
+            sleep(Duration::from_millis(700));
+        }
+        sleep(Duration::from_secs(2));
+    });
+    let h = std::thread::spawn({ let mut o = ch.stdout.take().unwrap(); move || { let mut b = vec![]; let _ = std::io::Read::read_to_end(&mut o, &mut b); b } });
+    let he = std::thread::spawn({ let mut o = ch.stderr.take().unwrap(); move || { let mut b = vec![]; let _ = std::io::Read::read_to_end(&mut o, &mut b); b } });
+    for _ in 0..40 {
+        if ch.try_wait().ok().flatten().is_some() { break; }
+        sleep(Duration::from_millis(500));
+    }
+    let _ = ch.kill();
+    let _ = ch.wait();
+    let (o, e) = (h.join().unwrap_or_default(), he.join().unwrap_or_default());
+    format!("{}{}", String::from_utf8_lossy(&o), if std::env::var_os("BOOT_TEST_ONLY_SSH").is_some() { format!("\n[ssh stderr] {}", String::from_utf8_lossy(&e)) } else { String::new() })
+}
+
+/// The commands typed into `nos` (login first) that configure a router whose eth1 is `addr`/24: ssh-server and rest-api in routing table
+/// rt1, plus one object of each kind the watchdog starts a daemon for (the others always run): bgpd, ospfd, ospfv3d, isisd, fdbd.
+pub fn nos_config(addr: &str) -> Vec<(String, u64)> {
+    let mut cmds = vec![("admin".to_string(), 800), ("admin".to_string(), 3000)];
+    let net = [
+        "configure s1".to_string(), "edit interface eth1".into(), format!("set address {addr}/24"), "set routing-table rt1".into(), "top".into(),
+        "edit routing-table rt1".into(), "set ssh-server port 22".into(), format!("set ssh-server address {addr}"), "set rest-api port 8080".into(),
+        format!("set rest-api address {addr}"), "top".into(),
+    ];
+    let protos = ["set bgp instance b1 asn 65000", "set bgp instance b1 router-id 10.0.0.1", "set ospf instance o1 router-id 10.0.0.1", "set ospfv3 instance o2 router-id 10.0.0.1", "set isis instance i1 net 49.0001.0000.0000.0001.00", "set broadcast domain bd1 vni 100", "commit", "save"];
+    cmds.extend(net.into_iter().chain(protos.map(String::from)).map(|c| (c, 1200)));
+    cmds
+}
+
 /// `boot_dir` holds bzImage and grubx64.efi.
 const SYSCTLS: usize = 19; // rows of the hardening table in init/init.c; NOS images add the manifest's
 
-pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
-    let dir = std::env::temp_dir().join(format!("nos-boot-test-{}", std::process::id()));
+fn new_t(tag: &str, keys: &str) -> Res<T> {
+    let dir = std::env::temp_dir().join(format!("nos-{tag}-{}", std::process::id()));
     fs::create_dir_all(dir.join("creds"))?;
-    let mut t = T {
+    Ok(T {
         quiet: false,
         disk: PathBuf::new(),
         keys: keys.into(),
@@ -267,11 +296,34 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         base_cmd: String::new(),
         port: std::env::var("SSHPORT").unwrap_or_else(|_| "2222".into()),
         qemu: None,
-        nos: nos.is_some(),
+        nos: true,
+        ssh_port: 22,
+        pristine: false,
+        report: true,
         hostile: None,
         nic2: false,
         dir,
-    };
+    })
+}
+
+/// The release check of `nos-build release`: boot a copy of a signed release disk as it is (no edit, release certificate enrolled), then
+/// serial login, configure, ssh and REST as a NOS user, reboot. `keys`: the release creds dir.
+pub fn release_smoke(img: &Path, work: &str, keys: &str) -> Res<()> {
+    let m = manifest::reviewed(Path::new(work), false)?;
+    let mut t = new_t("release-smoke", keys)?;
+    (t.disk, t.pristine, t.report) = (img.to_path_buf(), true, false); // boot_vm works on a copy
+    nos_boots(&mut t, &m)?;
+    println!("release-smoke: OK");
+    Ok(())
+}
+
+/// `dev` false: the prod NOS image (`--nos`), driven through `nos`. `dev` true: the dev image, through its root shell and root ssh.
+/// `work`: the matching `nos-build nos [--dev]` result.
+pub fn run_test(boot_dir: &str, work: &str, keys: &str, dev: bool) -> Res<()> {
+    let mut t = new_t("boot-test", keys)?;
+    if dev {
+        (t.nos, t.ssh_port) = (false, 2022);
+    }
 
     // Throwaway credentials and a test rootfs that trusts them (never touches image/ or git)
     ui::begin("test credentials and rootfs");
@@ -285,26 +337,27 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     for f in ["bzImage", "grubx64.efi"] {
         fs::copy(Path::new(boot_dir).join(f), o.join("boot").join(f))?;
     }
-    disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, None, false, nos.is_some())?;
-    t.disk = o.join("disk/nos.img");
+    disk::build(&o.to_string_lossy(), &c.to_string_lossy(), work, keys, None, false, !dev, dev)?;
+    t.disk = o.join(if dev { "disk-dev/nos.img" } else { "disk/nos.img" });
 
-    let mut hostkey = String::new();
-    if let Some(work) = nos {
-        let m = manifest::reviewed(Path::new(work), false)?;
-        check_image(&t, &m)?;
-        nos_boots(&mut t, &m)?;
+    let mut m = manifest::reviewed(Path::new(work), dev)?;
+    if dev {
+        let extra = m.dev_binaries.clone();
+        m.binaries.extend(extra);
     }
-    if nos.is_none() {
+    check_image(&t, &m, dev)?;
+    let mut hostkey = String::new();
+    if !dev {
+        nos_boots(&mut t, &m)?;
+    } else {
     println!("== boot 1: default cmdline (no network config)");
     t.boot_vm("")?;
     pass("GRUB -> kernel -> init -> login program on ttyS0");
-    if nos.is_none() {
-        t.serial_send("echo SERIAL-$((6*7))\n")?;
-        if !t.waitfor(|l| l.lines().any(|x| x.starts_with("SERIAL-42")), 10) {
-            return Err(t.fail("serial command did not run"));
-        }
-        pass("serial login runs commands");
+    t.serial_send("echo SERIAL-$((6*7))\n")?;
+    if !t.waitfor(|l| l.lines().any(|x| x.starts_with("SERIAL-42")), 10) {
+        return Err(t.fail("serial command did not run"));
     }
+    pass("serial login runs commands");
     if t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("true"), &[]).0 {
         return Err(t.fail("ssh reachable although no IP was configured"));
     }
@@ -334,7 +387,7 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
             return Err(t.fail(&format!("unexpected mounts: {m}")));
         }
         pass("root is read-only ext4 (dm-verity); /var/lib/nos is a persistent ext4 mounted noexec,nosuid");
-        let (ok, k) = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("echo persisted > /var/lib/nos/marker && read -r h < /var/lib/nos/ssh/ssh_host_ed25519_key.pub && echo $h"), &[]);
+        let (ok, k) = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("echo persisted > /var/lib/nos/marker && read -r h < /var/lib/nos/devssh/ssh_host_ed25519_key.pub && echo $h"), &[]);
         if !ok || k.is_empty() {
             return Err(t.fail("cannot write to /var/lib/nos or no ssh host key there"));
         }
@@ -360,6 +413,17 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         }
         pass("init's sysctls are in effect (kptr_restrict, perf_event_paranoid, ptrace_scope, protected_regular, memfd_noexec, accept_redirects)");
     }
+    {
+        // the dev tools the NOS e2e suite runs inside a router
+        let cmd = "ip -br link show lo && ping -c 1 -i 0.2 127.0.0.1 >/dev/null && echo PING-ok; tcpdump --version 2>&1; getent passwd nos-wd; echo pamtester: $(command -v pamtester)";
+        let (_, o) = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some(cmd), &[]);
+        for want in ["LOOPBACK", "PING-ok", "tcpdump version", "libpcap version", "nos-wd:x:990:991:", "pamtester: /usr/bin/pamtester"] {
+            if !o.contains(want) {
+                return Err(t.fail(&format!("dev tools: {want:?} missing from {o:?}")));
+            }
+        }
+        pass("ip, ping (-i 0.2), tcpdump, getent and pamtester work");
+    }
     if t.pw("testpw") != "PW-42" {
         return Err(t.fail("ssh password login failed"));
     }
@@ -368,7 +432,7 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         return Err(t.fail("wrong password accepted"));
     }
     pass("wrong password rejected");
-    if t.ssh(&["-o", "BatchMode=yes", "-i", &t.key(), "-W", "127.0.0.1:22"], None, &[]).0 {
+    if t.ssh(&["-o", "BatchMode=yes", "-i", &t.key(), "-W", "127.0.0.1:2022"], None, &[]).0 {
         return Err(t.fail("tcp forwarding allowed"));
     }
     pass("tcp forwarding refused by sshd config");
@@ -376,12 +440,11 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     pass("poweroff stops the VM");
     }
     {
-        if nos.is_none() {
         println!("== boot 3: same disk, data must have persisted");
         t.boot_vm("nos.ip=10.0.2.15/24")?;
         let mut got = (false, String::new());
         for _ in 0..60 {
-            got = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("read -r m < /var/lib/nos/marker; read -r h < /var/lib/nos/ssh/ssh_host_ed25519_key.pub; echo $m $h"), &[]);
+            got = t.ssh(&["-o", "BatchMode=yes", "-i", &t.key()], Some("read -r m < /var/lib/nos/marker; read -r h < /var/lib/nos/devssh/ssh_host_ed25519_key.pub; echo $m $h"), &[]);
             if got.0 {
                 break;
             }
@@ -393,7 +456,6 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         pass("a file and the ssh host key persisted across a reboot");
         t.poweroff()?;
         pass("poweroff stops the VM");
-        }
         data_boots(&mut t)?;
         epoch_boots(&mut t)?;
         // GRUB: a cmdline.cfg edit whose signature no longer matches (here: a different root hash would be the attack) must not boot
@@ -453,16 +515,10 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         t.qemu = None;
         // IMA: a disk whose ssh-keygen lost its signature (still verity-valid, it is part of the image) must not run it
         println!("== boot 7: one executable without an IMA signature");
-        let victim = if nos.is_some() { "usr/local/bin/nos-watchdogd" } else { "usr/bin/ssh-keygen" }; // an executable init starts
-        disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, Some(victim), false, nos.is_some())?;
+        let victim = "usr/bin/ssh-keygen"; // an executable init starts
+        disk::build(&o.to_string_lossy(), &c.to_string_lossy(), work, keys, Some(victim), false, false, true)?;
         let _ = fs::remove_file(t.dir.join("disk.img"));
-        // without the watchdog `nos` never shows a login prompt, so only init's refusal is waited for (boot_vm's own result is not)
-        t.quiet = nos.is_some();
-        let booted = t.boot_vm("");
-        t.quiet = false;
-        if nos.is_none() {
-            booted?;
-        }
+        t.boot_vm("")?;
         if !t.waitfor(|l| l.contains(&format!("nos-init: exec /{victim}: Permission denied")), 20) {
             return Err(t.fail("an executable without a signature was not refused by IMA"));
         }
@@ -597,10 +653,7 @@ fn nos_boots(t: &mut T, m: &Manifest) -> Res<()> {
     }
     pass("nos-watchdogd runs under init and supervises the NOS daemons");
     // login (one connection, so the shell's cursor query gets answered) and configure: the listeners live in a VRF, so eth1 goes into routing table rt1
-    let mut cmds = vec![("admin", 800), ("admin", 3000)];
-    cmds.extend(["configure s1", "edit interface eth1", "set address 10.0.3.15/24", "set routing-table rt1", "top", "edit routing-table rt1", "set ssh-server port 22", "set ssh-server address 10.0.3.15", "set rest-api port 8080", "set rest-api address 10.0.3.15", "top"].map(|c| (c, 1200)));
-    // one object of each kind the watchdog starts a daemon for (the others always run): bgpd, ospfd, ospfv3d, isisd, fdbd
-    cmds.extend(["set bgp instance b1 asn 65000", "set bgp instance b1 router-id 10.0.0.1", "set ospf instance o1 router-id 10.0.0.1", "set ospfv3 instance o2 router-id 10.0.0.1", "set isis instance i1 net 49.0001.0000.0000.0001.00", "set broadcast domain bd1 vni 100", "commit", "save"].map(|c| (c, 1200)));
+    let cmds = nos_config("10.0.3.15");
     t.serial_drive(&cmds)?;
     if !t.waitfor(|l| l.contains("transaction 's1' committed"), 20) {
         return Err(t.fail("could not commit the configuration over the serial console"));
@@ -610,13 +663,15 @@ fn nos_boots(t: &mut T, m: &Manifest) -> Res<()> {
         return Err(t.fail("nos-sshd / nos-restd did not start listening"));
     }
     pass("nos-sshd and nos-restd listen in the VRF");
-    let want = expected_procs(m)?;
-    if !t.waitfor(|l| snapshot_ok(l, &want).is_ok(), 90) {
-        let why = snapshot_ok(&t.serial(), &want).unwrap_err();
-        return Err(t.fail(&format!("daemons do not run as the manifest says: {why}")));
+    let want = expected_procs(m, !0)?;
+    if t.report {
+        if !t.waitfor(|l| snapshot_ok(l, &want).is_ok(), 90) {
+            let why = snapshot_ok(&t.serial(), &want).unwrap_err();
+            return Err(t.fail(&format!("daemons do not run as the manifest says: {why}")));
+        }
+        pass(&format!("all {} daemons and the shell run with the manifest's uid, gid and CapEff", want.len() - 1));
     }
-    pass(&format!("all {} daemons and the shell run with the manifest's uid, gid and CapEff", want.len() - 1));
-    let id1 = machine_id(&t.serial()).ok_or_else(|| t.fail("/etc/machine-id is empty or absent"))?;
+    let id1 = if t.report { Some(machine_id(&t.serial()).ok_or_else(|| t.fail("/etc/machine-id is empty or absent"))?) } else { None };
     let out = t.ssh_shell("admin", "admin", "show hostname\nexit\n");
     if !out.contains("NOS interactive shell") {
         return Err(t.fail(&format!("ssh login as the NOS user admin did not reach the nos shell: {out:?}")));
@@ -640,10 +695,12 @@ fn nos_boots(t: &mut T, m: &Manifest) -> Res<()> {
         return Err(t.fail("the ssh host key changed across a reboot"));
     }
     pass("configuration saved on the data partition and the ssh host key persisted across a reboot");
-    if !t.waitfor(|l| machine_id(l).is_some(), 30) || machine_id(&t.serial()).as_deref() != Some(id1.as_str()) {
-        return Err(t.fail("/etc/machine-id changed across a reboot"));
+    if let Some(id1) = id1 {
+        if !t.waitfor(|l| machine_id(l).is_some(), 30) || machine_id(&t.serial()) != Some(id1) {
+            return Err(t.fail("/etc/machine-id changed across a reboot"));
+        }
+        pass("/etc/machine-id is set and identical across the two boots");
     }
-    pass("/etc/machine-id is set and identical across the two boots");
     if !t.ssh_shell("admin", "admin", "exit\n").contains("NOS interactive shell") {
         return Err(t.fail("ssh login failed after the reboot"));
     }
@@ -658,7 +715,8 @@ fn nos_boots(t: &mut T, m: &Manifest) -> Res<()> {
 const SSHD_CAPS: u64 = 0x2004_24e1;
 
 /// (executable, the row's "uid= gid= capeff=") for every binary of the manifest that stays running.
-fn expected_procs(m: &Manifest) -> Res<Vec<(String, String)>> {
+/// `bounding`: the capabilities the host allows (all on the disk; a container's `--cap-add` set).
+pub fn expected_procs(m: &Manifest, bounding: u64) -> Res<Vec<(String, String)>> {
     let mut v = vec![];
     for b in m.binaries.iter().filter(|b| b.name != "nos-sandbox-exec") { // the trampoline execs the daemon
         let (uid, caps) = match b.name.as_str() {
@@ -667,14 +725,14 @@ fn expected_procs(m: &Manifest) -> Res<Vec<(String, String)>> {
             n => (m.uid(n)?, u64::from(b.caps)),
         };
         let gid = if m.own_group.contains(&b.name) { uid } else { m.gid };
-        v.push((format!("/usr/local/bin/{}", b.name), format!("uid={uid} gid={gid} capeff={caps:016x}")));
+        v.push((format!("/usr/local/bin/{}", b.name), format!("uid={uid} gid={gid} capeff={:016x}", caps & bounding)));
     }
     Ok(v)
 }
 
 /// The last complete report on the console has every expected process, and no daemon with other ids or capabilities (`nos` also
 /// runs as the ssh users' own uids, so only its presence is checked).
-fn snapshot_ok(serial: &str, want: &[(String, String)]) -> Result<(), String> {
+pub fn snapshot_ok(serial: &str, want: &[(String, String)]) -> Result<(), String> {
     let whole = serial.rsplit_once("nos-init: proc end").ok_or("no process report")?.0;
     let block = whole.rsplit_once("nos-init: proc end").map_or(whole, |x| x.1);
     let rows: Vec<(&str, &str)> = block.lines().filter_map(|l| l.split_once("nos-init: proc ")?.1.trim().split_once(' ')).collect();
@@ -751,7 +809,7 @@ fn ext4_caps(s: &Session, img: &str, paths: &[&String]) -> Res<BTreeMap<String, 
 
 /// Offline, in the built disk: every binary of the manifest has its mode, group and file capabilities, no other entry has a
 /// capability, and the data partition's root is the watchdog's.
-fn check_image(t: &T, m: &Manifest) -> Res<()> {
+fn check_image(t: &T, m: &Manifest, dev: bool) -> Res<()> {
     ui::begin("image content against the manifest");
     for (n, name) in [(2, "system.ext4"), (3, "data.ext4")] {
         let info = Command::new("sgdisk").args(["-i", &n.to_string()]).arg(&t.disk).output()?;
@@ -779,9 +837,15 @@ fn check_image(t: &T, m: &Manifest) -> Res<()> {
             bad.push(format!("{p}: security.capability {:?}, want {want:?}", caps.get(&p)));
         }
     }
+    let expected = crate::boot::cap_files(m, dev);
+    for (p, c) in &expected {
+        if caps.get(p) != Some(&disk::cap_blob(*c).to_vec()) {
+            bad.push(format!("{p}: security.capability {:?}, want {c:#x}", caps.get(p)));
+        }
+    }
     for p in caps.keys() {
-        if !m.binaries.iter().any(|b| b.caps != 0 && *p == format!("/usr/local/bin/{}", b.name)) {
-            bad.push(format!("{p}: a capability on a file the manifest gives none"));
+        if !expected.iter().any(|e| e.0 == *p) {
+            bad.push(format!("{p}: a capability on a file that gets none"));
         }
     }
     let state = m.dir("/var/lib/nos")?;

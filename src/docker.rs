@@ -87,14 +87,19 @@ impl Session {
         }
     }
 
-    /// Copy a file out of the container to the host (host-owned result; replaces any previous file).
-    pub fn fetch_file(&self, path: &str, dest: &Path) -> Res<()> {
-        let _ = std::fs::remove_file(dest);
+    /// The bytes of a file in the container.
+    pub fn read_file(&self, path: &str) -> Res<Vec<u8>> {
         let o = self.cmd(&["cat", path], false).output()?;
         if !o.status.success() {
             return Err(format!("cannot read {path} in container").into());
         }
-        std::fs::write(dest, o.stdout)?;
+        Ok(o.stdout)
+    }
+
+    /// Copy a file out of the container to the host (host-owned result; replaces any previous file).
+    pub fn fetch_file(&self, path: &str, dest: &Path) -> Res<()> {
+        let _ = std::fs::remove_file(dest);
+        std::fs::write(dest, self.read_file(path)?)?;
         Ok(())
     }
 
