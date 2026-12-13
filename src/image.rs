@@ -123,7 +123,7 @@ pub fn all(out: &str, base: Option<&str>, suite: Option<&str>, creds: &str) -> R
     buildenv_b(out, &bout)?;
     image(out, &bout)?;
     boot(out, creds, false)?;
-    disk::build(out, creds, None, creds, None, false)
+    disk::build(out, creds, None, creds, None, false, false)
 }
 
 /// kernel + GRUB + checksums, in <out>/boot.

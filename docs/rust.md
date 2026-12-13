@@ -30,19 +30,15 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
 
 - Dynamic Rust (the image default: `RUSTFLAGS=-C target-feature=-crt-static -C prefer-dynamic`): binaries link `libstd-<hash>.so` and `libc.so` (musl) dynamically; `crate-type = ["dylib"]` crates become `.so` files. `/etc/ld-musl-x86_64.path` lists the buildenv lib dir and the rustlib dir. `rust-smoke` builds `smoke/shared` (aws-lc-rs and its C code inside one `libshared-*.so`) and a binary that links it, and checks `NEEDED` contains both `libshared` and `libstd`. Cargo 1.100 changed the build directory layout: there is no `target/release/deps` any more (dylibs are in `target/release/` and `build/<pkg>/<hash>/out/`). The `-<hash>` in the names ties every consumer to this exact rustc build: Rust has no stable ABI, so mixing compiler versions or flags between a `.so` and its users is unsupported. For a static-pie binary use `-C target-feature=+crt-static`.
 
-- NOS builds on musl: `nos-build nos [--src ../nos] [--pkg "a b"]` vendors the NOS workspace on the host (`cargo vendor`, the only network step) and runs `cargo build --release --offline --locked --workspace` (minus `nos-e2e`, `nos-provision`, which are test and provisioning tools) in `nos-os-buildenv` with `--network none`, sources mounted read-only. All 13 binaries (`nos`, `nos-watchdogd`, `nos-bgpd`, ...) link only `libstd-<hash>.so` and `libc.so` dynamically (aws-lc-sys compiles with the image gcc). Output in `out/nos/target/release`.
-
-- **Known broken since cargo 1.100** (layout above): `nos --dynamic` and `disk|boot-test --nos` still read `target-dyn/release/deps`; they are reworked by the rest of issue #14.
-- NOS with shared crates: `nos-build nos --dynamic` makes every library crate (external and NOS's own) a `.so` that the daemons share instead of each binary carrying its own copy. Result in `out/nos/target-dyn/release` (`nos-bgpd` 1.9 MB instead of 12 MB; it links 33 shared libraries such as `libtokio`, `librustls`, `libnos_proto`; run with `LD_LIBRARY_PATH=.../deps`). How, all done on host-side copies of the sources (the NOS repo and the vendor tree are never modified):
-  - `crate-type = ["dylib"]` is added to the `[lib]` of every library crate (proc-macros excepted); vendored checksums are cleared for those.
-  - Crates that may be `no_std` get `extern crate std as __nos_std;` appended: a dylib needs std, and a crate used by several dylibs must itself be a dylib or rustc fails with "only shows up once".
-  - aws-lc-sys: a Rust dylib cannot export C symbols (rustc's version script wins over `--export-dynamic-symbol`), so its build script is patched to link the static archive into a real `libaws_lc_*_crypto.so` that the sys crate links dynamically (`NOS_AWS_LC_SHARED=1`). Cargo treats vendored crates as immutable, so the aws-lc-sys cache is dropped before each patched build.
-  - Cost: hundreds of `.so` files (about 390 in `deps/`, many are build-time proc-macros) and every consumer must come from the same rustc build and the same dependency graph; the runtime image would need the subset the daemons link.
-
-- NOS in the image: `nos-build disk|boot-test --nos` takes `out/nos/target-dyn/release`, copies the 13 binaries to `/usr/local/bin` and exactly the closure of their `NEEDED` shared objects to `/lib` (stripped, `.rustc` metadata removed: 309 MB of dylibs become 75 MB uncompressed, 17 MB zstd), and builds `init` with `-DNOS`, which adds `nos-watchdogd` to the service table, creates `/run/nos` and sets `RUST_LOG=info`. `boot-test --nos` waits for `nos-configd` to listen and the other daemons to connect to its diff stream. The image without `--nos` is unchanged (same hashes). The watchdog starts as the `nos` user (uid/gid 100, created in the generated `/etc/passwd`/`group`, no supplementary groups, `/var/lib/nos` and `/run/nos` owned by it) and its children get exactly the capabilities of NOS's Dockerfile `setcap` lines (ribd/interfaced NET_ADMIN+NET_RAW, bgpd NET_RAW+NET_BIND_SERVICE, ospfd/ospfv3d/lacpd/lldpd/restd NET_RAW, fdbd NET_ADMIN), stored as `security.capability` xattrs in the ext4 root (`src/disk.rs`). `boot-test --nos` checks uid 100 and the CapEff of watchdog, interfaced and lacpd. Persistent `/var/lib/nos` is not done.
+- NOS builds on musl, the way its manifest says (`build.musl`): `nos-build nos [--src ../nos]` vendors the workspace on the host (`cargo vendor`, the only network step) and runs, in `nos-os-buildenv` with `--network none` and the sources read-only:
+  - `cargo build --offline --locked --profile release-shared --workspace --exclude nos-nss --exclude nos-e2e --features <tools/ci/shared-features.txt> --bin <each of binaries>`, then `-p nos-pam`.
+  - `RUSTFLAGS=-C target-feature=-crt-static -C prefer-dynamic`, `AWS_LC_SYS_STATIC=0` (cmake: libcrypto is its own `.so`, a Rust dylib exports no C symbols), `NOS_BUILD_REV=<git short hash of the source>`.
+  - No source or vendor patching. Output in `out/nos/target/release-shared`.
+- Shared objects: `libnos_dylib.so` (the common libraries), `libstd-<hash>.so`, `libaws_lc_*_crypto.so` (under `build/`), plus musl. `nos-build disk --nos` copies the closure of every binary's `NEEDED` into `/lib` (stripped, `.rustc` metadata removed). Stable ABI does not exist: all come from the one build.
+- Which binaries, modes, capabilities and ids: `image/nos-manifest.json` (docs/rootfs.md).
 
 ## Next
-- `nos` user and file capabilities instead of root, `nos` as login program, persistent `/var/lib/nos`.
+- `nos` as the login program of the default image too (issue #16).
 
 ## Chain speed
 - Each version is built once and cached (`out/rust/work/chain/prefix-<v>`); the intermediate steps are a one-time cost.
@@ -52,4 +48,4 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
 - Skipping versions is not safe: rustc N needs stage0 N-1 (or N) because `cfg(bootstrap)` code and feature gates only cover that window.
 
 ## Reproducibility
-- `nos --dynamic` binaries are identical between two clean builds (`target-dyn` removed). Rebuilding on top of an incrementally patched `target-dyn` changes the `.llvm.<hash>` local-symbol suffixes, so remove `out/nos/target-dyn` before comparing.
+- Compare NOS builds from a clean `out/nos/target`.

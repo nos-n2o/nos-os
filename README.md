@@ -22,18 +22,18 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 | Per-binary signatures: IMA appraisal, `security.ima` on every executable and library, unsigned code refused (`EACCES`) | Done (`boot-test` checks it) |
 | Signed boot chain: GRUB enforces a per-creds key on the kernel and `cmdline.cfg` (which holds the root hash) | Done |
 | Secure Boot: signed `grubx64.efi` and kernel, key enrolled in OVMF for the test | Done (`boot-test` refuses an unsigned bootloader); enrolling on real hardware is manual |
-| NOS users over ssh: Linux-PAM, `pam_nos.so`, `nos-sshd` in a VRF, per-role uids, nscd for musl | Done on NOS images: no bash, no root ssh; `boot-test --nos` logs in as `admin` over ssh |
+| NOS users over ssh: Linux-PAM, `pam_nos.so`, `nos-sshd` in a VRF, per-role uids, NOS's `nos-nscd` for musl | Done on NOS images: no bash, no root ssh; `boot-test --nos` logs in as `admin` over ssh |
 | Rust 1.100.1 (rustc, cargo; musl-hosted) in the build image, bootstrapped from source via mrustc | Done (`nos-build rust`, docs/rust.md); not in the runtime image |
-| NOS daemons and `nos` shell on the image (musl, shared objects) | Done: watchdog with per-role uids, `nos` on serial and ssh; `nos-restd` (REST API) runs too, on the system allocator |
+| NOS daemons and `nos` shell on the image (musl, shared objects) | Done: generated from NOS's `packaging/manifest.json` (reviewed copy `image/nos-manifest.json`): every daemon, file capabilities, role uids, directories, sysctls, kernel symbols, `/etc/machine-id`; no source patching; [docs/rootfs.md](docs/rootfs.md) |
 | Anti-rollback: `nos.epoch=` on the signed cmdline vs `/var/lib/nos/epoch`; lower or missing epoch powers off; file-based, TPM later; [docs/init.md](docs/init.md) | Done (`boot-test` checks it); `image/epoch` bumped by hand, `--release` records it |
 | Release builds | Done: `nos-build keygen --release --creds <dir>`, then `kernel\|grub\|boot\|disk --release --creds <dir>` (+ `--nos`): release keys only (`KIND` marker), never created by a build, NOS-only tree enforced; [docs/disk.md](docs/disk.md) |
-| Upstream signature checks | Done: 43 of 49 SBOM components verified against pinned keys (`sbom/keys/`), 6 unsigned upstream and listed (`nos-build verify-sbom`) |
+| Upstream signature checks | Done: 44 of 50 SBOM components verified against pinned keys (`sbom/keys/`), 6 unsigned upstream and listed (`nos-build verify-sbom`) |
 
 ## How it fits together
 
 ```
 sbom/*.cdx.json  ->  nos-build toolchain      musl GCC + binutils, built twice so no builder binary ships
-                 ->  nos-build buildenv       kernel build deps (bash, make, perl, openssl, libelf, ...)  pass A, in Debian
+                 ->  nos-build buildenv       kernel build deps (bash, make, perl, openssl, libelf, cmake, ...)  pass A, in Debian
                  ->  nos-build buildenv-b     same deps rebuilt inside a FROM scratch image               pass B (shipped)
                  ->  nos-build image          nos-os-buildenv: toolchain + pass B, nothing else
                  ->  nos-build boot           kernel + GRUB (signing key embedded), offline in that image
@@ -55,9 +55,9 @@ alias nos-build=target/release/nos-build   # or: cargo run --release -- <command
 
 nos-build all                              # whole build, ~1-2 h of compiling -> out/boot/ (+ SHA256SUMS)
 nos-build disk [--nos]                     # GPT disk: ESP + dm-verity ext4 root + persistent data (docs/disk.md)
-nos-build boot-test [--nos] [--disk]       # boots it in QEMU, serial + ssh logins; --nos: with the NOS daemons (build them first: nos-build nos --dynamic)
+nos-build boot-test [--nos] [--disk]       # boots it in QEMU, serial + ssh logins; --nos: with the NOS daemons (build them first: nos-build nos)
 nos-build rust                             # mrustc -> rustc 1.90 -> ... -> 1.100.1 (musl host), ~5 h; out/rust.tar.zst, then `nos-build image`
-nos-build nos [--dynamic]                  # build the NOS workspace (../nos) offline with that Rust; --dynamic: shared crates as .so
+nos-build nos [--src ../nos]                # build the NOS workspace offline with that Rust, as its packaging/manifest.json says
 nos-build rust-smoke                       # offline build of an aws-lc-rs crate with that rustc
 nos-build kernel-smoke                     # kernel host tools build inside the shipped image
 nos-build repro                            # toolchain built twice (bookworm, trixie builders): hashes must match
@@ -81,7 +81,7 @@ To be able to log in over ssh, add public keys to `image/authorized_keys` and op
 - **Serial console**: GRUB, kernel and a login program on `ttyS0` (115200 8N1).
 
 ### Bring-up shortcuts (temporary, by design)
-- In the default image the serial console gives an **unauthenticated bash**, and ssh allows root with key or password. In a NOS image (`-DNOS`, `disk --nos`) the serial console runs `nos` itself as uid 100 (it authenticates through the watchdog, argon2id; first boot seeds `admin`/`admin`: change it). ssh: NOS users log in through PAM and the watchdog (`nos-sshd`), the root bring-up ssh and bash are still there until the boot test no longer needs them.
+- In the default image the serial console gives an **unauthenticated bash**, and ssh allows root with key or password. In a NOS image (`-DNOS`, `disk --nos`) the serial console runs `nos` itself as uid `nos` (991) (it authenticates through the watchdog, argon2id; first boot seeds `admin`/`admin`: change it). ssh: NOS users log in through PAM and the watchdog (`nos-sshd`), the root bring-up ssh and bash are still there until the boot test no longer needs them.
 
 ## Reproducibility
 
@@ -101,7 +101,7 @@ Things that broke reproducibility on the way, now fixed (worth knowing if you ad
 
 ## Security notes
 
-- **Upstream signatures** are checked for 43 of 49 components against keys pinned in `sbom/keys/` (the fingerprints came from keyservers once; see [docs/toolchain.md](docs/toolchain.md)). perl, jq, isl, musl-fts, musl-obstack and mrustc publish none: their hashes stay trust-on-first-use. [Issue #1](https://github.com/nos-n2o/nos-os/issues/1).
+- **Upstream signatures** are checked for 44 of 50 components against keys pinned in `sbom/keys/` (the fingerprints came from keyservers once; see [docs/toolchain.md](docs/toolchain.md)). perl, jq, isl, musl-fts, musl-obstack and mrustc publish none: their hashes stay trust-on-first-use. [Issue #1](https://github.com/nos-n2o/nos-os/issues/1).
 - Upstream releases are tracked by Renovate (PRs, never auto-merged): [docs/sbom-updates.md](docs/sbom-updates.md).
 - Shipped binaries are musl: `init` is static; bash, sshd and ssh-keygen are dynamic against the three shared objects in the rootfs `/lib`. Nothing from the Debian bootstrap is in the result.
 - Default image: no remote login possible until you provide credentials.
@@ -122,7 +122,7 @@ docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 
 ## Roadmap
 
-- Build NOS for musl (it is glibc/dynamic today) and run `nos-watchdogd` under this init: `/run/nos`, `/var/lib/nos`, a `nos` user, file capabilities.
+- `nos` as the login program of the default image, and a container image from the same manifest (issues #15, #16, #18).
 - NOS users already log in over ssh (PAM + nos-sshd, `docs/rootfs.md`); restrict ssh to chosen NOS users (NOS #1001).
 - Installer for the disk image and Secure Boot key enrollment on real hardware (sb.crt as db; today manual).
 - Real NIC drivers per target hardware.

@@ -1,11 +1,11 @@
 # Disk image
 
-`nos-build disk [--nos]` (after `nos-build boot`; `--nos` after `nos-build nos --dynamic`) builds `out/disk/nos.img`, a GPT image with three partitions and no initramfs (the kernel has no `BLK_DEV_INITRD`).
+`nos-build disk [--nos]` (after `nos-build boot`; `--nos` after `nos-build nos`) builds `out/disk/nos.img`, a GPT image with three partitions and no initramfs (the kernel has no `BLK_DEV_INITRD`).
 
 ## Layout
 - `nos-esp` (64 MB FAT32): `EFI/BOOT/BOOTX64.EFI` (GRUB), `bzImage`, `cmdline.cfg`.
 - `nos-system`: the root as a **read-only ext4** (no journal), followed by its **dm-verity** hash tree (sha256, 4 KiB blocks, fixed salt, tree stored after the data). File capabilities for the NOS daemons are `security.capability` xattrs inside it (set with `debugfs ea_set`).
-- `nos-data` (64 MB ext4, journaled): mounted by init on `/var/lib/nos`, `noexec,nosuid,nodev`. Holds the ssh host key (generated once), NOS `config.yaml` and state. Owned by uid 100 in `--nos` images.
+- `nos-data` (64 MB ext4, journaled): mounted by init on `/var/lib/nos`, `noexec,nosuid,nodev`. Holds the ssh host key (generated once), NOS `config.yaml` and state. In `--nos` images its root is `0750 nos-wd:nos` (990:991), as the manifest says. No migration from the earlier uid 100 layout: nothing was released; recreate the partition.
 - Which partition init mounts: the one whose PARTUUID is `nos.data=PARTUUID=<uuid>` on the kernel command line (`cmdline.cfg`, signed by GRUB's enforced gpg key, like the root hash). Init reads the GPT of the disk under the verity root (dm-0's slave in sysfs), so a partition on any other disk is never considered, and the GPT name `nos-data` is never looked at.
 - No such partition (no `nos.data=`, UUID not in the root disk's GPT, mount fails): nothing is mounted, init logs `no data partition ...`, `/var/lib/nos` stays on the read-only root, so the writes that need it (ssh host key, NOS config) fail visibly. No tmpfs fallback.
 - Partition UUIDs and the filesystem UUIDs are fixed, so the image is reproducible.
@@ -36,4 +36,4 @@
 - Host: `mkfs.fat`, `mtools`, `sgdisk` for the ESP and the GPT.
 
 ## Test
-- `nos-build boot-test [--nos]`: builds a disk with throwaway ssh credentials (and the real signing keys), boots it under QEMU/OVMF with Secure Boot on, checks the mounts (root `ro`, data `noexec`), that a file and the host key persist across a reboot, that GRUB refuses an edited `cmdline.cfg` with a stale signature, that a second disk with a partition named `nos-data` is ignored, that a `nos.data=` naming a partition of another disk makes init power off, that a lower `nos.epoch=` or a missing one is refused while a higher one boots, that a cmdline without `nos.data=` boots with `epoch not enforced`, and that a corrupted root partition is refused.
+- `nos-build boot-test [--nos]` (`--nos` checks the image against the manifest and what runs, docs/rootfs.md): builds a disk with throwaway ssh credentials (and the real signing keys), boots it under QEMU/OVMF with Secure Boot on, checks the mounts (root `ro`, data `noexec`), that a file and the host key persist across a reboot, that GRUB refuses an edited `cmdline.cfg` with a stale signature, that a second disk with a partition named `nos-data` is ignored, that a `nos.data=` naming a partition of another disk makes init power off, that a lower `nos.epoch=` or a missing one is refused while a higher one boots, that a cmdline without `nos.data=` boots with `epoch not enforced`, and that a corrupted root partition is refused.

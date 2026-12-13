@@ -17,19 +17,14 @@ const ESP_MB: u64 = 64;
 const DATA_MB: u64 = 64;
 const MB: u64 = 1 << 20;
 
-/// File capabilities carried by the ext4 root (what the NOS Dockerfile's setcap lines grant); what the NOS Dockerfile's setcap lines grant.
-const CHOWN: u32 = 1 << 0;
-const KILL: u32 = 1 << 5;
-const SETGID: u32 = 1 << 6;
-const SETUID: u32 = 1 << 7;
-const NET_BIND: u32 = 1 << 10;
-const NET_ADMIN: u32 = 1 << 12;
-const NET_RAW: u32 = 1 << 13;
-const CAPS: &[(&str, u32)] = &[
-    ("nos-ribd", NET_ADMIN | NET_RAW), ("nos-interfaced", NET_ADMIN | NET_RAW), ("nos-bgpd", NET_RAW | NET_BIND), ("nos-ospfd", NET_RAW),
-    ("nos-ospfv3d", NET_RAW), ("nos-lacpd", NET_RAW), ("nos-lldpd", NET_RAW), ("nos-fdbd", NET_ADMIN), ("nos-restd", NET_RAW),
-    ("nos-watchdogd", SETUID | SETGID | CHOWN | KILL), // per-role uids (--child-gid): what the NOS Dockerfile grants it
-];
+/// The `security.capability` xattr for the manifest's capability bits (all below 32): VFS_CAP_REVISION_2 | EFFECTIVE, then
+/// permitted (low), inheritable, permitted and inheritable (high).
+pub fn cap_blob(caps: u32) -> [u8; 20] {
+    let mut v = [0u8; 20];
+    v[..4].copy_from_slice(&[0x01, 0, 0, 0x02]);
+    v[4..8].copy_from_slice(&caps.to_le_bytes());
+    v
+}
 
 /// dm-verity hash tree (format v1, sha256, salt prepended, 4 KiB blocks), top level first as the kernel expects. Returns (tree, root hash).
 fn verity(data: &[u8], salt: &[u8]) -> (Vec<u8>, [u8; 32]) {
@@ -61,9 +56,9 @@ fn run(c: &mut Command) -> Res<()> {
 }
 
 /// out: where the kernel and GRUB are (<out>/boot) and the image goes (<out>/disk/nos.img).
-/// `unsigned`: test hook, a path (relative, no leading /) left without an IMA signature.
+/// `unsigned`: test hook, a path (relative, no leading /) left without an IMA signature. `boot_test`: test hook, init reports processes.
 /// `keys`: the creds dir whose local/sign key GRUB was built with (nos-build boot); `creds`: ssh keys and root hash for the rootfs.
-pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Option<&str>, release: bool) -> Res<()> {
+pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Option<&str>, release: bool, boot_test: bool) -> Res<()> {
     let boot_dir = Path::new(out).join("boot");
     for f in ["bzImage", "grubx64.efi"] {
         if !boot_dir.join(f).exists() {
@@ -72,7 +67,7 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Op
     }
     let dir = Path::new(out).join("disk");
     fs::create_dir_all(&dir)?;
-    let (s, epoch, l) = boot::stage(&dir.to_string_lossy(), creds, nos, keys, release)?;
+    let (s, epoch, l, manifest) = boot::stage(&dir.to_string_lossy(), creds, nos, keys, release, boot_test)?;
 
     ui::begin("disk: root tree");
     let root = "/build/root";
@@ -101,15 +96,10 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Op
         "-E", &format!("root_owner=0:0,hash_seed={},lazy_itable_init=0", uuid(0x12)), "-d", root, sys])?;
     // xattrs, set offline with debugfs: file capabilities (NOS daemons) and, on every executable and shared object, the IMA signature
     let mut cmds = String::new();
-    if nos.is_some() {
-        for (i, (name, caps)) in CAPS.iter().enumerate() {
-            let mut v = vec![0x01, 0, 0, 0x02]; // VFS_CAP_REVISION_2 | EFFECTIVE; permitted (low), inheritable, permitted/inheritable (high)
-            v.extend(caps.to_le_bytes());
-            v.extend([0u8; 12]);
-            let blob = format!("/build/cap{i}");
-            s.write_bytes(&blob, &v, "644")?;
-            cmds += &format!("ea_set -f {blob} /usr/local/bin/{name} security.capability\n");
-        }
+    for (i, b) in manifest.iter().flat_map(|m| &m.binaries).filter(|b| b.caps != 0).enumerate() {
+        let blob = format!("/build/cap{i}");
+        s.write_bytes(&blob, &cap_blob(b.caps), "644")?;
+        cmds += &format!("ea_set -f {blob} /usr/local/bin/{} security.capability\n", b.name);
     }
     ui::begin("disk: IMA signatures");
     let keyhome = crate::sign::keys(keys, release)?;
@@ -136,9 +126,14 @@ pub fn build(out: &str, creds: &str, nos: Option<&str>, keys: &str, unsigned: Op
     mk(&[SBIN_DEBUGFS, "-w", "-f", "/build/debugfs.cmds", sys])?;
     let data = "/build/data.ext4";
     s.run(&["truncate", "-s", &(DATA_MB * MB).to_string(), data])?;
-    let owner = if nos.is_some() { "100:100" } else { "0:0" }; // the nos user owns /var/lib/nos
+    // NOS images: /var/lib/nos is the watchdog's, as the manifest says
+    let state = manifest.as_ref().map(|m| m.dir("/var/lib/nos")).transpose()?;
+    let owner = state.map_or("0:0".into(), |d| format!("{}:{}", d.uid, d.gid));
     mk(&[SBIN_MKE2FS, "-q", "-t", "ext4", "-b", "4096", "-L", "nos-data", "-U", &uuid(0x13), "-m", "1",
         "-E", &format!("root_owner={owner},hash_seed={},lazy_itable_init=0,lazy_journal_init=0", uuid(0x13)), data])?;
+    if let Some(d) = state {
+        mk(&[SBIN_DEBUGFS, "-w", "-R", &format!("set_inode_field <2> mode 04{:04o}", d.mode), data])?; // mke2fs cannot set the root's mode
+    }
     s.run(&[SBIN_E2FSCK, "-fn", sys])?;
     s.fetch_file(sys, &dir.join("system.ext4"))?;
     s.fetch_file(data, &dir.join("data.ext4"))?;

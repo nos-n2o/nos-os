@@ -1,7 +1,7 @@
 //! Kernel, GRUB, OpenSSH and the rootfs content, built offline in the shipped image (nos-os-buildenv). Was build/{kernel,grub,openssh,
 //! kernel-smoke}.sh. The repo is mounted read-only at /src as *input*; results are read back by the host (nothing is written by the container
 //! onto the host, so outputs are host-owned).
-use crate::{docker::Session, sbom::{self, Res}};
+use crate::{docker::Session, manifest::{self, Manifest}, sbom::{self, Res}};
 use std::{fs, path::Path};
 
 const IMAGE: &str = "nos-os-buildenv";
@@ -98,6 +98,20 @@ pub fn kernel(out: &str, creds: &str, release: bool) -> Res<()> {
             crate::ui::note(&format!("AUDIT: forbidden CONFIG_{sym} is enabled"));
             fail = true;
         }
+    }
+    // What NOS needs (the reviewed manifest): every module and feature symbol built in, and a new enough kernel.
+    let nos = manifest::parse(&fs::read_to_string(manifest::REVIEWED)?)?;
+    for sym in &nos.kernel_symbols {
+        if !has(&format!("{sym}=y")) {
+            crate::ui::note(&format!("AUDIT: {sym} required by {} is not =y", manifest::REVIEWED));
+            fail = true;
+        }
+    }
+    let ver = |v: &str| v.split('.').map(|x| x.parse().unwrap_or(0)).collect::<Vec<u32>>();
+    let have = tarball.trim_start_matches("linux-").split(".tar").next().unwrap_or("");
+    if ver(have) < ver(&nos.kernel_min) {
+        crate::ui::note(&format!("AUDIT: linux {have} is older than the manifest's {}", nos.kernel_min));
+        fail = true;
     }
     if fail {
         return Err("kernel config audit failed".into());
@@ -216,12 +230,20 @@ fn openssh(s: &mut Session, dest: &str, pam: Option<&str>) -> Res<()> {
 
 /// The rootfs content as a list of dir/file/slink lines (the source of the disk image's root tree; devtmpfs provides the device nodes). Credentials are build inputs, never in git:
 /// <creds>/authorized_keys (public keys) and optional <creds>/root.hash (sha512-crypt). Default is image/ (empty keys, root locked).
-/// `nos`: a `nos-build nos --dynamic` release dir; its daemons and exactly the shared objects they need go into the image, and init gets -DNOS.
-pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str, release: bool) -> Res<(Session, String, Vec<String>)> {
+/// `nos`: a `nos-build nos` work dir (<out>/nos). Everything NOS comes from the reviewed manifest (src/manifest.rs): its binaries and exactly
+/// the shared objects they need, ids, and init (-DNOS). `boot_test`: init also reports processes on the console; never a release.
+pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str, release: bool, boot_test: bool) -> Res<(Session, String, Vec<String>, Option<Manifest>)> {
+    if release && boot_test {
+        return Err("--release refused: the boot-test init hook".into());
+    }
+    let m = nos.map(|d| manifest::reviewed(Path::new(d), false)).transpose()?;
+    if let Some(m) = &m {
+        m.check_min_sysctls(&fs::read_to_string("init/init.c")?)?;
+    }
     crate::fetch::fetch("sbom/toolchain.cdx.json", "cache")?;
     crate::fetch::fetch("sbom/rootfs.cdx.json", "cache")?;
     fs::create_dir_all(out)?;
-    let nos_host = nos.map(|d| fs::canonicalize(d).map(|p| p.to_string_lossy().into_owned())).transpose().map_err(|e| format!("NOS build dir (run nos-build nos --dynamic): {e}"))?;
+    let nos_host = nos.zip(m.as_ref()).map(|(d, m)| fs::canonicalize(format!("{d}/target/{}", m.build.profile)).map(|p| p.to_string_lossy().into_owned())).transpose().map_err(|e| format!("NOS build dir (run nos-build nos): {e}"))?;
     let keydir = crate::sign::keys(keys, release)?.join("pub").to_string_lossy().into_owned();
     let mut mounts = vec![(".", "/src", true), ("cache", "/cache", true), (keydir.as_str(), "/sign", true)];
     if let Some(n) = &nos_host {
@@ -236,16 +258,17 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str, release: boo
 
     let init_out = format!("{w}/init");
     let mut cc = vec!["gcc", "-O2", "-static", "-Wall", "-Wextra", "-std=gnu11", "-ffile-prefix-map=/src=."];
-    if nos.is_some() {
-        cc.push("-DNOS");
+    let include = format!("-I{w}");
+    if let Some(m) = &m {
+        s.write_file(&format!("{w}/nos_manifest.h"), &m.init_header()?, "644")?;
+        cc.extend(["-DNOS", include.as_str()]);
+    }
+    if boot_test {
+        cc.push("-DBOOT_TEST");
     }
     cc.extend(["-o", init_out.as_str(), "/src/init/init.c"]);
     s.run(&cc)?;
     s.run(&["strip", "--strip-unneeded", &format!("{w}/init")])?;
-    if nos.is_some() {
-        s.run(&["gcc", "-O2", "-static", "-Wall", "-Wextra", "-std=gnu11", "-ffile-prefix-map=/src=.", "-o", &format!("{w}/nscd"), "/src/init/nscd.c"])?;
-        s.run(&["strip", "--strip-unneeded", &format!("{w}/nscd")])?;
-    }
     let mut roothash = String::new();
     for f in ["image/local/root.hash".to_string(), format!("{creds}/root.hash")] {
         if let Ok(h) = fs::read_to_string(&f) {
@@ -290,32 +313,32 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str, release: boo
     l.push(format!("file /usr/sbin/sshd {w}/ssh/usr/sbin/sshd 0755 0 0"));
     l.push(format!("file /usr/libexec/sshd-session {w}/ssh/usr/libexec/sshd-session 0755 0 0"));
     l.push(format!("file /usr/libexec/sshd-auth {w}/ssh/usr/libexec/sshd-auth 0755 0 0"));
-    if nos.is_some() {
+    if let Some(m) = &m {
         for d in ["usr/local", "usr/local/bin"] {
             l.push(format!("dir /{d} 0755 0 0"));
         }
-        l.extend(nos_payload(&mut s, w)?);
-        l.push(format!("file /usr/sbin/nscd {w}/nscd 0755 0 0"));
-        // PAM: libpam, the one module (NOS's pam_nos.so: the watchdog checks the password), its stack, and `nos` as the login shell of NOS users
+        // PAM: libpam, the one module (NOS's pam_nos.so, from the payload below), its stack, and `nos` as the login shell of NOS users
         let libpam = s.out(&["readlink", "-f", &format!("{w}/pam/lib/libpam.so.0")])?;
         s.run(&["cp", libpam.trim(), &format!("{w}/libpam.so.0")])?;
         s.run(&["strip", "--strip-unneeded", &format!("{w}/libpam.so.0")])?;
         l.push(format!("file /lib/libpam.so.0 {w}/libpam.so.0 0755 0 0"));
         l.push("dir /lib/security 0755 0 0".into());
-        l.push(format!("file /lib/security/pam_nos.so {w}/nos/bin/libpam_nos.so 0755 0 0")); // 0755: IMA appraises what sshd maps executable
         s.run(&["strip", "--strip-unneeded", &format!("{w}/pam/lib/security/pam_permit.so")])?;
         l.push(format!("file /lib/security/pam_permit.so {w}/pam/lib/security/pam_permit.so 0755 0 0"));
         l.extend(["dir /etc/pam.d 0755 0 0", "file /etc/pam.d/nos-sshd /src/image/etc/pam.d/nos-sshd 0644 0 0", "slink /usr/bin/nos /usr/local/bin/nos 0777 0 0"].map(String::from));
+        l.extend(nos_payload(&mut s, w, m)?); // needs /lib/security above
+        for (path, target) in &m.links {
+            l.push(format!("slink {path} {target} 0777 0 0"));
+        }
     }
     l.push("dir /var/lib/nos 0755 0 0".into()); // mount point of the persistent data partition (disk boot), else plain rootfs
     l.push(format!("file /etc/shadow {w}/shadow 0600 0 0"));
     for f in ["passwd", "group", "shells"] {
-        if nos.is_some() {
-            // the unprivileged `nos` user (uid/gid 100, no login shell, home /var/lib/nos) next to the image's own entries; /usr/bin/nos is the NOS users' shell
-            let extra = match f { "passwd" => "nos:x:100:100:NOS:/var/lib/nos:/bin/false\n", "group" => "nos:x:100:\n", _ => "" };
-            // NOS images: root has no shell and no password; /etc/shells is only `nos`
+        if let Some(m) = &m {
+            // NOS images: the manifest's users and groups next to root and sshd; root has no shell and no password; /etc/shells is only `nos`
+            let extra = match f { "passwd" => m.passwd(), "group" => m.group_lines(), _ => String::new() };
             let base = if f == "shells" { "/usr/bin/nos\n".to_string() } else { fs::read_to_string(format!("image/etc/{f}"))?.replace("/bin/bash", "/bin/false") };
-            s.write_file(&format!("{w}/{f}"), &(base + extra), "644")?;
+            s.write_file(&format!("{w}/{f}"), &(base + &extra), "644")?;
             l.push(format!("file /etc/{f} {w}/{f} 0644 0 0"));
         } else {
             l.push(format!("file /etc/{f} /src/image/etc/{f} 0644 0 0"));
@@ -324,7 +347,7 @@ pub fn stage(out: &str, creds: &str, nos: Option<&str>, keys: &str, release: boo
     if release {
         release_check(&l, nos.is_some(), roothash)?;
     }
-    Ok((s, epoch, l))
+    Ok((s, epoch, l, m))
 }
 
 /// A release tree must be a NOS image: no bring-up shell, no root ssh, no root password, init built with -DNOS (only `nos.is_some()` adds that flag).
@@ -391,37 +414,40 @@ pub fn smoke() -> Res<()> {
     Ok(())
 }
 
-/// The NOS daemons from /nos-bin and the closure of their shared objects (musl's loader already ships), stripped, as cpio list lines.
-/// Libraries come from /nos-bin/deps (Rust crates, libaws_lc_*_crypto.so) or the image's rustlib dir (libstd-*.so); /lib is musl's default path.
-fn nos_payload(s: &mut Session, w: &str) -> Res<Vec<String>> {
+/// The manifest's binaries (their modes and groups) and modules from /nos-bin (<out>/nos/target/<profile>), and the closure of their shared
+/// objects, stripped, as list lines. Libraries come from /nos-bin (libnos_dylib.so), its build/ directory (libaws_lc_*_crypto.so, made by
+/// aws-lc-sys) or the image's rustlib dir (libstd-*.so); musl's loader already ships. /lib is musl's default path.
+fn nos_payload(s: &mut Session, w: &str, m: &Manifest) -> Res<Vec<String>> {
     let rustlib = "/opt/rust/lib/rustlib/x86_64-unknown-linux-musl/lib";
-    let list = s.out(&["find", "/nos-bin", "-maxdepth", "1", "-type", "f", "-perm", "-u+x", "-name", "nos*", "-not", "-name", "*.d"])?;
-    let mut bins: Vec<String> = list.lines().map(String::from).collect();
-    bins.sort();
-    let pam_mod = "/nos-bin/libpam_nos.so".to_string(); // loaded by libpam from /lib/security, not an executable of ours; its shared objects ship like the daemons'
-    let mut todo0 = bins.clone();
-    todo0.push(pam_mod.clone());
-    s.run(&["mkdir", "-p", &format!("{w}/nos/bin"), &format!("{w}/nos/lib")])?;
-    s.run(&["cp", &pam_mod, &format!("{w}/nos/bin/libpam_nos.so")])?;
-    s.run(&["strip", "--strip-unneeded", "-R", ".rustc", &format!("{w}/nos/bin/libpam_nos.so")])?;
+    s.run(&["mkdir", "-p", &format!("{w}/nos/bin"), &format!("{w}/nos/lib"), &format!("{w}/nos/security")])?;
     let mut l = vec![];
-    let (mut seen, mut todo) = (std::collections::BTreeSet::new(), todo0);
-    for b in &bins {
-        let name = b.rsplit('/').next().unwrap();
-        let to = format!("{w}/nos/bin/{name}");
-        s.run(&["cp", b, &to])?;
+    let mut todo = vec![];
+    for b in &m.binaries {
+        let (src, to) = (format!("/nos-bin/{}", b.name), format!("{w}/nos/bin/{}", b.name));
+        if !s.capture(&["test", "-f", &src])?.1 {
+            return Err(format!("NOS binary {} is missing from the build (nos-build nos)", b.name).into());
+        }
+        s.run(&["cp", &src, &to])?;
         s.run(&["strip", "--strip-unneeded", &to])?;
-        // `nos` is setgid nos (gid 100): the NOS users' own uids are outside the group that alone reaches /run/nos
-        l.push(format!("file /usr/local/bin/{name} {to} {} 0 {}", if name == "nos" { "2755" } else { "0755" }, if name == "nos" { 100 } else { 0 }));
+        l.push(format!("file /usr/local/bin/{} {to} {:04o} 0 {}", b.name, b.mode, b.gid));
+        todo.push(to);
     }
+    // loaded by libpam from /lib/security; 0755: IMA appraises what sshd maps executable
+    for x in &m.modules {
+        let to = format!("{w}/nos/security/{}", x.name);
+        s.run(&["cp", &format!("/nos-bin/{}", x.artifact), &to])?;
+        s.run(&["strip", "--strip-unneeded", "-R", ".rustc", &to])?;
+        l.push(format!("file /lib/security/{} {to} 0755 0 0", x.name));
+        todo.push(to);
+    }
+    let mut seen = std::collections::BTreeSet::new();
     while let Some(f) = todo.pop() {
         for line in s.out(&["readelf", "-d", &f])?.lines().filter(|x| x.contains("(NEEDED)")) {
             let n = line.split('[').nth(1).and_then(|x| x.split(']').next()).unwrap_or("").to_string();
             if n == "libc.so" || n == "libpam.so.0" || n.is_empty() || !seen.insert(n.clone()) {
                 continue;
             }
-            let src = [format!("/nos-bin/deps/{n}"), format!("{rustlib}/{n}")].into_iter().find(|p| s.capture(&["test", "-f", p]).map(|r| r.1).unwrap_or(false))
-                .ok_or(format!("shared object {n} (needed by {f}) not found"))?;
+            let src = shared_object(s, &n, rustlib)?.ok_or(format!("shared object {n} (needed by {f}) not found"))?;
             let to = format!("{w}/nos/lib/{n}");
             s.run(&["cp", &src, &to])?;
             s.run(&["strip", "--strip-unneeded", "-R", ".rustc", &to])?; // .rustc: the crate metadata, only rustc reads it
@@ -431,4 +457,24 @@ fn nos_payload(s: &mut Session, w: &str) -> Res<Vec<String>> {
     }
     l.sort();
     Ok(l)
+}
+
+fn shared_object(s: &Session, n: &str, rustlib: &str) -> Res<Option<String>> {
+    let top = format!("/nos-bin/{n}");
+    if s.capture(&["test", "-f", &top])?.1 {
+        return Ok(Some(top));
+    }
+    let found = s.out(&["find", "/nos-bin/build", "-type", "f", "-name", n])?;
+    if let Some(first) = found.lines().next() {
+        // a stale target dir can hold a second, different build of the same name: never pick one silently
+        let mut argv = vec!["sha256sum"];
+        argv.extend(found.lines());
+        let sums: std::collections::BTreeSet<String> = s.out(&argv)?.lines().filter_map(|x| x.split(' ').next().map(String::from)).collect();
+        if sums.len() != 1 {
+            return Err(format!("{n}: different copies under <out>/nos/target (remove it and run nos-build nos): {found}").into());
+        }
+        return Ok(Some(first.into()));
+    }
+    let std = format!("{rustlib}/{n}");
+    Ok(s.capture(&["test", "-f", &std])?.1.then_some(std))
 }
