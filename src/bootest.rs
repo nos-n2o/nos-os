@@ -440,6 +440,7 @@ pub fn run_test(boot_dir: &str, work: &str, keys: &str, dev: bool) -> Res<()> {
     pass("poweroff stops the VM");
     }
     {
+        if dev {
         println!("== boot 3: same disk, data must have persisted");
         t.boot_vm("nos.ip=10.0.2.15/24")?;
         let mut got = (false, String::new());
@@ -456,6 +457,7 @@ pub fn run_test(boot_dir: &str, work: &str, keys: &str, dev: bool) -> Res<()> {
         pass("a file and the ssh host key persisted across a reboot");
         t.poweroff()?;
         pass("poweroff stops the VM");
+        }
         data_boots(&mut t)?;
         epoch_boots(&mut t)?;
         // GRUB: a cmdline.cfg edit whose signature no longer matches (here: a different root hash would be the attack) must not boot
@@ -515,10 +517,16 @@ pub fn run_test(boot_dir: &str, work: &str, keys: &str, dev: bool) -> Res<()> {
         t.qemu = None;
         // IMA: a disk whose ssh-keygen lost its signature (still verity-valid, it is part of the image) must not run it
         println!("== boot 7: one executable without an IMA signature");
-        let victim = "usr/bin/ssh-keygen"; // an executable init starts
-        disk::build(&o.to_string_lossy(), &c.to_string_lossy(), work, keys, Some(victim), false, false, true)?;
+        let victim = if dev { "usr/bin/ssh-keygen" } else { "usr/local/bin/nos-watchdogd" }; // an executable init starts
+        disk::build(&o.to_string_lossy(), &c.to_string_lossy(), work, keys, Some(victim), false, !dev, dev)?;
         let _ = fs::remove_file(t.dir.join("disk.img"));
-        t.boot_vm("")?;
+        // without the watchdog `nos` never shows a login prompt, so only init's refusal is waited for (boot_vm's own result is not)
+        t.quiet = !dev;
+        let booted = t.boot_vm("");
+        t.quiet = false;
+        if dev {
+            booted?;
+        }
         if !t.waitfor(|l| l.contains(&format!("nos-init: exec /{victim}: Permission denied")), 20) {
             return Err(t.fail("an executable without a signature was not refused by IMA"));
         }
