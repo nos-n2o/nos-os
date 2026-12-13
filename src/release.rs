@@ -222,6 +222,29 @@ pub fn release(version: &str, creds: Option<&str>, src: Option<&str>, out: &str)
     if check_tree(Path::new("."), version)? != head {
         return Err("HEAD moved during the run".into());
     }
+    let dest = write_release(&Run { version, head, nos_commit, url, out, creds: &creds, out_test: &out_test, out_rel: &out_rel }, steps.0)?;
+    ui::end();
+    let _ = fs::remove_dir_all(&work);
+    println!("release: {} written (not tagged, pushed or published: that needs the owner)", dest.display());
+    Ok(())
+}
+
+/// What a finished run leaves to record and copy.
+struct Run<'a> {
+    version: &'a str,
+    head: String,
+    nos_commit: String,
+    url: &'a str,
+    out: &'a str,
+    creds: &'a str,
+    out_test: &'a str,
+    out_rel: &'a str,
+}
+
+/// <out>/release/<version>/: the prod disk and container, release.json, SHA256SUMS and its signature.
+fn write_release(r: &Run, steps: Vec<Value>) -> Res<PathBuf> {
+    let Run { version, head, nos_commit, url, out, creds, out_test, out_rel } = r;
+    let img = Path::new(out_rel).join("disk/nos.img");
     let read = |p: String| -> Res<String> { Ok(fs::read_to_string(&p).map_err(|e| format!("{p}: {e}"))?) };
     let first = |s: String| s.split_whitespace().next().unwrap_or("").to_string();
     let roothash = read(format!("{out_rel}/disk/SHA256SUMS"))?.lines().find_map(|l| l.strip_suffix("  verity-root-hash").map(String::from)).ok_or("no verity root hash")?;
@@ -236,22 +259,18 @@ pub fn release(version: &str, creds: Option<&str>, src: Option<&str>, out: &str)
         "buildenv_image": output(Command::new("docker").args(["image", "inspect", "-f", "{{.Id}}", "nos-os-buildenv"]))?,
         "epoch": read(format!("{creds}/local/epoch"))?.trim(),
         "verity_root_hash": roothash,
-        "steps": steps.0,
+        "steps": steps,
     });
     let release = Path::new(out).join("release");
     fs::create_dir_all(&release)?;
-    let dest = publish(&release, version, |d| {
+    publish(&release, version, |d| {
         let names = [format!("nos-os-{version}.img"), format!("nos-os-{version}-container.tar"), "release.json".into()];
         fs::copy(&img, d.join(&names[0]))?;
-        fs::copy(container::archive(&out_test, false), d.join(&names[1]))?;
+        fs::copy(container::archive(out_test, false), d.join(&names[1]))?;
         fs::write(d.join(&names[2]), serde_json::to_string_pretty(&record)? + "\n")?;
         fs::write(d.join("SHA256SUMS"), sums(d, &names)?)?;
-        sign::sign(&sign::key(&creds, true)?, &d.join("SHA256SUMS"))
-    })?;
-    ui::end();
-    let _ = fs::remove_dir_all(&work);
-    println!("release: {} written (not tagged, pushed or published: that needs the owner)", dest.display());
-    Ok(())
+        sign::sign(&sign::key(creds, true)?, &d.join("SHA256SUMS"))
+    })
 }
 
 #[cfg(test)]
