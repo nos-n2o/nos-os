@@ -48,4 +48,5 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
 - Skipping versions is not safe: rustc N needs stage0 N-1 (or N) because `cfg(bootstrap)` code and feature gates only cover that window.
 
 ## Reproducibility
-- Compare NOS builds from a clean `out/nos/target`.
+- Compare NOS builds from a clean `out/nos/target`, after `strip -R .rustc` (packaging strips it).
+- **Not reproducible yet:** NOS's `daemon/build.rs` bakes the wall-clock time (`NOS_BUILD_UNIX`, used by `nos-ztpd`) and ignores `SOURCE_DATE_EPOCH`, so `nos-ztpd`, and with it the NOS disk image, differs from one NOS build to the next. It is the only artifact that differed between two clean builds of nos 81f3e3bd. The disk stage itself gives the same bytes for the same build. The fix belongs in NOS.
