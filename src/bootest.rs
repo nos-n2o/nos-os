@@ -1,8 +1,9 @@
 //! Host-side boot test (was tools/boot-test.sh): throwaway ESP disk -> OVMF -> GRUB -> kernel -> init; serial login; ssh by key and password.
 //! Two boots: (1) no network config: ssh must NOT be reachable; (2) nos.ip= on the cmdline: ssh works.
 //! Needs gpg (the disk build signs), qemu-system-x86_64, OVMF, mtools, dosfstools, sgdisk, KVM, ssh, ssh-keygen, mkpasswd, docker (builds a test rootfs with throwaway credentials).
-use crate::{sbom::Res, ui};
+use crate::{disk, docker::Session, manifest::{self, Manifest}, sbom::Res, ui};
 use std::{
+    collections::BTreeMap,
     fs,
     io::Write,
     os::unix::{fs::FileExt, net::UnixStream},
@@ -213,7 +214,7 @@ impl T {
         }
         crate::sb::enroll(&crate::sb::keys(&crate::sign::keys(&self.keys, false)?, false)?, Path::new(VARS), &d.join("vars.fd"))?;
         let q = Command::new("qemu-system-x86_64")
-            .args(["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on", "-enable-kvm", "-cpu", "host", "-m", "512", "-display", "none", "-no-reboot"])
+            .args(["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on", "-enable-kvm", "-cpu", "host", "-m", if self.nos { "1024" } else { "512" }, "-display", "none", "-no-reboot"])
             .args(["-drive", &format!("if=pflash,format=raw,readonly=on,file={OVMF}"), "-drive", &format!("if=pflash,format=raw,file={}", p("vars.fd"))])
             .args(["-drive", &format!("if=none,id=d0,format=raw,file={disk}"), "-device", "virtio-blk-pci,drive=d0"])
             .args(self.hostile.iter().flat_map(|h| ["-drive".to_string(), format!("if=none,id=d1,format=raw,file={}", h.display()), "-device".into(), "virtio-blk-pci,drive=d1".into()]))
@@ -253,7 +254,7 @@ impl T {
 }
 
 /// `boot_dir` holds bzImage and grubx64.efi.
-const SYSCTLS: usize = 19; // rows of the table in init/init.c
+const SYSCTLS: usize = 19; // rows of the hardening table in init/init.c; NOS images add the manifest's
 
 pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     let dir = std::env::temp_dir().join(format!("nos-boot-test-{}", std::process::id()));
@@ -284,12 +285,14 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
     for f in ["bzImage", "grubx64.efi"] {
         fs::copy(Path::new(boot_dir).join(f), o.join("boot").join(f))?;
     }
-    crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, None, false)?;
+    disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, None, false, nos.is_some())?;
     t.disk = o.join("disk/nos.img");
 
     let mut hostkey = String::new();
-    if nos.is_some() {
-        nos_boots(&mut t)?;
+    if let Some(work) = nos {
+        let m = manifest::reviewed(Path::new(work), false)?;
+        check_image(&t, &m)?;
+        nos_boots(&mut t, &m)?;
     }
     if nos.is_none() {
     println!("== boot 1: default cmdline (no network config)");
@@ -450,10 +453,16 @@ pub fn run_test(boot_dir: &str, nos: Option<&str>, keys: &str) -> Res<()> {
         t.qemu = None;
         // IMA: a disk whose ssh-keygen lost its signature (still verity-valid, it is part of the image) must not run it
         println!("== boot 7: one executable without an IMA signature");
-        let victim = if nos.is_some() { "usr/sbin/nscd" } else { "usr/bin/ssh-keygen" }; // an executable init starts
-        crate::disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, Some(victim), false)?;
+        let victim = if nos.is_some() { "usr/local/bin/nos-watchdogd" } else { "usr/bin/ssh-keygen" }; // an executable init starts
+        disk::build(&o.to_string_lossy(), &c.to_string_lossy(), nos, keys, Some(victim), false, nos.is_some())?;
         let _ = fs::remove_file(t.dir.join("disk.img"));
-        t.boot_vm("")?;
+        // without the watchdog `nos` never shows a login prompt, so only init's refusal is waited for (boot_vm's own result is not)
+        t.quiet = nos.is_some();
+        let booted = t.boot_vm("");
+        t.quiet = false;
+        if nos.is_none() {
+            booted?;
+        }
         if !t.waitfor(|l| l.contains(&format!("nos-init: exec /{victim}: Permission denied")), 20) {
             return Err(t.fail("an executable without a signature was not refused by IMA"));
         }
@@ -565,7 +574,7 @@ fn data_boots(t: &mut T) -> Res<()> {
 
 /// The NOS image has no shell and no root ssh: everything is driven through the `nos` shell (serial, then ssh as a NOS user) and judged by what init and
 /// the daemons print on the console. Two boots on the same disk: configure and save; then the saved configuration comes back by itself.
-fn nos_boots(t: &mut T) -> Res<()> {
+fn nos_boots(t: &mut T, m: &Manifest) -> Res<()> {
     t.nic2 = true; // eth1 (10.0.3.15) in a VRF carries nos-sshd and nos-restd
     println!("== boot 1: NOS image: serial login, configuration, ssh and REST as a NOS user");
     t.boot_vm("")?;
@@ -574,7 +583,7 @@ fn nos_boots(t: &mut T) -> Res<()> {
         return Err(t.fail("nos did not present a login prompt on the serial console"));
     }
     pass("serial console runs `nos` as the login program (no shell)");
-    if !t.serial().contains(&format!("nos-init: sysctl: {SYSCTLS} set")) {
+    if !t.serial().contains(&format!("nos-init: sysctl: {} set", SYSCTLS + m.sysctls.len())) {
         return Err(t.fail("init did not report its sysctls")); // init has no other output channel
     }
     pass("init set all its sysctls");
@@ -589,7 +598,9 @@ fn nos_boots(t: &mut T) -> Res<()> {
     pass("nos-watchdogd runs under init and supervises the NOS daemons");
     // login (one connection, so the shell's cursor query gets answered) and configure: the listeners live in a VRF, so eth1 goes into routing table rt1
     let mut cmds = vec![("admin", 800), ("admin", 3000)];
-    cmds.extend(["configure s1", "edit interface eth1", "set address 10.0.3.15/24", "set routing-table rt1", "top", "edit routing-table rt1", "set ssh-server port 22", "set ssh-server address 10.0.3.15", "set rest-api port 8080", "set rest-api address 10.0.3.15", "top", "commit", "save"].map(|c| (c, 1200)));
+    cmds.extend(["configure s1", "edit interface eth1", "set address 10.0.3.15/24", "set routing-table rt1", "top", "edit routing-table rt1", "set ssh-server port 22", "set ssh-server address 10.0.3.15", "set rest-api port 8080", "set rest-api address 10.0.3.15", "top"].map(|c| (c, 1200)));
+    // one object of each kind the watchdog starts a daemon for (the others always run): bgpd, ospfd, ospfv3d, isisd, fdbd
+    cmds.extend(["set bgp instance b1 asn 65000", "set bgp instance b1 router-id 10.0.0.1", "set ospf instance o1 router-id 10.0.0.1", "set ospfv3 instance o2 router-id 10.0.0.1", "set isis instance i1 net 49.0001.0000.0000.0001.00", "set broadcast domain bd1 vni 100", "commit", "save"].map(|c| (c, 1200)));
     t.serial_drive(&cmds)?;
     if !t.waitfor(|l| l.contains("transaction 's1' committed"), 20) {
         return Err(t.fail("could not commit the configuration over the serial console"));
@@ -599,13 +610,13 @@ fn nos_boots(t: &mut T) -> Res<()> {
         return Err(t.fail("nos-sshd / nos-restd did not start listening"));
     }
     pass("nos-sshd and nos-restd listen in the VRF");
-    // per-role uids (watchdog --child-gid), as the watchdog logs them when it starts each daemon
-    let s = strip_ansi(&t.serial());
-    let uid = |n: &str, u: u32| s.lines().any(|l| l.contains(&format!("starting process={n}")) && l.contains(&format!("uid={u} ")));
-    if !(uid("nos-interfaced", 10007) && uid("nos-lacpd", 10008) && uid("nos-restd[rt1]", 10011) && uid("nos-sshd[rt1]", 0)) {
-        return Err(t.fail("daemons did not start under their role uids"));
+    let want = expected_procs(m)?;
+    if !t.waitfor(|l| snapshot_ok(l, &want).is_ok(), 90) {
+        let why = snapshot_ok(&t.serial(), &want).unwrap_err();
+        return Err(t.fail(&format!("daemons do not run as the manifest says: {why}")));
     }
-    pass("daemons run under their own role uids (interfaced 10007, lacpd 10008, restd 10011, nos-sshd root)");
+    pass(&format!("all {} daemons and the shell run with the manifest's uid, gid and CapEff", want.len() - 1));
+    let id1 = machine_id(&t.serial()).ok_or_else(|| t.fail("/etc/machine-id is empty or absent"))?;
     let out = t.ssh_shell("admin", "admin", "show hostname\nexit\n");
     if !out.contains("NOS interactive shell") {
         return Err(t.fail(&format!("ssh login as the NOS user admin did not reach the nos shell: {out:?}")));
@@ -629,12 +640,164 @@ fn nos_boots(t: &mut T) -> Res<()> {
         return Err(t.fail("the ssh host key changed across a reboot"));
     }
     pass("configuration saved on the data partition and the ssh host key persisted across a reboot");
+    if !t.waitfor(|l| machine_id(l).is_some(), 30) || machine_id(&t.serial()).as_deref() != Some(id1.as_str()) {
+        return Err(t.fail("/etc/machine-id changed across a reboot"));
+    }
+    pass("/etc/machine-id is set and identical across the two boots");
     if !t.ssh_shell("admin", "admin", "exit\n").contains("NOS interactive shell") {
         return Err(t.fail("ssh login failed after the reboot"));
     }
     pass("ssh login still works after the reboot");
     t.poweroff()?;
     t.nic2 = false;
+    Ok(())
+}
+
+/// What `nos-nscd`'s and `nos-sshd`'s rows of init's report must say comes from NOS's own code, not from a file capability.
+/// nos-sshd (uid 0) keeps CHOWN, KILL, SETGID, SETUID, NET_BIND_SERVICE, NET_RAW, SYS_CHROOT, AUDIT_WRITE (nos ssh/src/caps.rs).
+const SSHD_CAPS: u64 = 0x2004_24e1;
+
+/// (executable, the row's "uid= gid= capeff=") for every binary of the manifest that stays running.
+fn expected_procs(m: &Manifest) -> Res<Vec<(String, String)>> {
+    let mut v = vec![];
+    for b in m.binaries.iter().filter(|b| b.name != "nos-sandbox-exec") { // the trampoline execs the daemon
+        let (uid, caps) = match b.name.as_str() {
+            "nos-watchdogd" => (m.entry_uid, u64::from(b.caps)),
+            "nos-sshd" => (0, SSHD_CAPS),
+            n => (m.uid(n)?, u64::from(b.caps)),
+        };
+        let gid = if m.own_group.contains(&b.name) { uid } else { m.gid };
+        v.push((format!("/usr/local/bin/{}", b.name), format!("uid={uid} gid={gid} capeff={caps:016x}")));
+    }
+    Ok(v)
+}
+
+/// The last complete report on the console has every expected process, and no daemon with other ids or capabilities (`nos` also
+/// runs as the ssh users' own uids, so only its presence is checked).
+fn snapshot_ok(serial: &str, want: &[(String, String)]) -> Result<(), String> {
+    let whole = serial.rsplit_once("nos-init: proc end").ok_or("no process report")?.0;
+    let block = whole.rsplit_once("nos-init: proc end").map_or(whole, |x| x.1);
+    let rows: Vec<(&str, &str)> = block.lines().filter_map(|l| l.split_once("nos-init: proc ")?.1.trim().split_once(' ')).collect();
+    let mut bad = vec![];
+    for (exe, ids) in want {
+        let got: Vec<&str> = rows.iter().filter(|r| r.0 == exe).map(|r| r.1).collect();
+        let ok = if exe.ends_with("/nos") { got.contains(&ids.as_str()) } else { !got.is_empty() && got.iter().all(|g| g == ids) };
+        if !ok {
+            bad.push(format!("{exe}: want {ids}, got {got:?}"));
+        }
+    }
+    if bad.is_empty() { Ok(()) } else { Err(bad.join("; ")) }
+}
+
+fn machine_id(serial: &str) -> Option<String> {
+    let id = serial.rsplit_once("nos-init: machine-id [")?.1.split(']').next()?;
+    (id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit())).then(|| id.to_string())
+}
+
+/// An entry of the image, as debugfs lists it.
+struct Node {
+    mode: u32,
+    uid: u32,
+    gid: u32,
+}
+
+/// Every entry below `/` of an ext4 image (path -> mode, uid, gid); "/." is the root itself.
+fn ext4_tree(s: &Session, img: &str) -> Res<BTreeMap<String, Node>> {
+    let mut all = BTreeMap::new();
+    let mut dirs = vec![String::new()]; // "" is /
+    while !dirs.is_empty() {
+        let cmds: String = dirs.iter().map(|d| format!("ls -p {d}/\n")).collect();
+        s.write_file("/tmp/ls.cmds", &cmds, "644")?;
+        let out = s.out(&["/opt/nos-buildenv/sbin/debugfs", "-f", "/tmp/ls.cmds", img])?;
+        let (mut next, mut cur) = (vec![], String::new());
+        for line in out.lines() {
+            if let Some(d) = line.strip_prefix("debugfs: ls -p ") {
+                cur = d.trim_end_matches('/').to_string();
+                continue;
+            }
+            // /inode/mode/uid/gid/name/size/
+            let f: Vec<&str> = line.split('/').collect();
+            if f.len() < 7 || f[5] == ".." || (f[5] == "." && !cur.is_empty()) {
+                continue;
+            }
+            let path = format!("{cur}/{}", f[5]);
+            let node = Node { mode: u32::from_str_radix(f[2], 8)?, uid: f[3].parse()?, gid: f[4].parse()? };
+            if f[5] != "." && node.mode & 0o170000 == 0o040000 {
+                next.push(path.clone());
+            }
+            all.insert(path, node);
+        }
+        dirs = next;
+    }
+    Ok(all)
+}
+
+/// The `security.capability` value of each path that has one.
+fn ext4_caps(s: &Session, img: &str, paths: &[&String]) -> Res<BTreeMap<String, Vec<u8>>> {
+    let cmds: String = paths.iter().map(|p| format!("ea_list {p}\n")).collect();
+    s.write_file("/tmp/ea.cmds", &cmds, "644")?;
+    let out = s.out(&["/opt/nos-buildenv/sbin/debugfs", "-f", "/tmp/ea.cmds", img])?;
+    let (mut all, mut cur) = (BTreeMap::new(), String::new());
+    for line in out.lines() {
+        if let Some(p) = line.strip_prefix("debugfs: ea_list ") {
+            cur = p.to_string();
+        } else if let Some(v) = line.trim().strip_prefix("security.capability (") {
+            let hex = v.split_once('=').ok_or("debugfs: unreadable capability")?.1;
+            all.insert(cur.clone(), hex.split_whitespace().map(|b| u8::from_str_radix(b, 16)).collect::<Result<Vec<u8>, _>>()?);
+        }
+    }
+    Ok(all)
+}
+
+/// Offline, in the built disk: every binary of the manifest has its mode, group and file capabilities, no other entry has a
+/// capability, and the data partition's root is the watchdog's.
+fn check_image(t: &T, m: &Manifest) -> Res<()> {
+    ui::begin("image content against the manifest");
+    for (n, name) in [(2, "system.ext4"), (3, "data.ext4")] {
+        let info = Command::new("sgdisk").args(["-i", &n.to_string()]).arg(&t.disk).output()?;
+        let info = String::from_utf8_lossy(&info.stdout);
+        let field = |k: &str| -> Res<u64> { Ok(info.lines().find_map(|l| l.strip_prefix(k)?.split_whitespace().next()?.parse().ok()).ok_or(format!("sgdisk: no {k}"))?) };
+        let (first, sectors) = (field("First sector: ")?, field("Partition size: ")?);
+        let mut part = vec![0u8; sectors as usize * 512]; // the ext4 comes first; the system partition's verity tree follows it
+        fs::File::open(&t.disk)?.read_exact_at(&mut part, first * 512)?;
+        fs::write(t.dir.join(name), part)?;
+    }
+    let s = Session::start("nos-os-buildenv", &[(&t.dir.to_string_lossy(), "/img", true)])?;
+    let tree = ext4_tree(&s, "/img/system.ext4")?;
+    let real: Vec<&String> = tree.iter().filter(|(p, n)| n.mode & 0o170000 != 0o120000 && *p != "/.").map(|x| x.0).collect();
+    let caps = ext4_caps(&s, "/img/system.ext4", &real)?;
+    let mut bad = vec![];
+    for b in &m.binaries {
+        let p = format!("/usr/local/bin/{}", b.name);
+        match tree.get(&p) {
+            Some(n) if n.mode == 0o100000 | b.mode && n.uid == 0 && n.gid == b.gid => {}
+            Some(n) => bad.push(format!("{p}: mode {:o} {}:{}, want {:04o} 0:{}", n.mode, n.uid, n.gid, b.mode, b.gid)),
+            None => bad.push(format!("{p}: absent")),
+        }
+        let want = (b.caps != 0).then(|| disk::cap_blob(b.caps).to_vec());
+        if caps.get(&p) != want.as_ref() {
+            bad.push(format!("{p}: security.capability {:?}, want {want:?}", caps.get(&p)));
+        }
+    }
+    for p in caps.keys() {
+        if !m.binaries.iter().any(|b| b.caps != 0 && *p == format!("/usr/local/bin/{}", b.name)) {
+            bad.push(format!("{p}: a capability on a file the manifest gives none"));
+        }
+    }
+    let state = m.dir("/var/lib/nos")?;
+    let data = ext4_tree(&s, "/img/data.ext4")?;
+    let root = data.get("/.").ok_or("no root in the data partition")?;
+    if (root.mode & 0o7777, root.uid, root.gid) != (state.mode, state.uid, state.gid) {
+        bad.push(format!("data partition root: {:o} {}:{}", root.mode, root.uid, root.gid));
+    }
+    drop(s);
+    for f in ["system.ext4", "data.ext4"] {
+        fs::remove_file(t.dir.join(f))?;
+    }
+    if !bad.is_empty() {
+        return Err(t.fail(&format!("the image differs from the manifest: {}", bad.join("; "))));
+    }
+    pass(&format!("modes, groups and file capabilities of {} binaries match the manifest; no other capability", m.binaries.len()));
     Ok(())
 }
 
@@ -651,6 +814,24 @@ fn strip_ansi(s: &str) -> String {
         }
     }
     o
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    #[test]
+    fn last_snapshot_rules() {
+        let want = vec![("/b/d".to_string(), "uid=1 gid=2 capeff=0".to_string()), ("/b/nos".to_string(), "uid=3 gid=2 capeff=0".to_string())];
+        let good = "nos-init: proc /b/d uid=1 gid=2 capeff=0\r\nnos-init: proc /b/nos uid=3 gid=2 capeff=0\nnos-init: proc /b/nos uid=9 gid=2 capeff=0\nnos-init: proc end\n";
+        assert_eq!(snapshot_ok(good, &want), Ok(()));
+        assert!(snapshot_ok("nos-init: proc /b/d uid=1 gid=2 capeff=0\n", &want).is_err(), "no complete report");
+        let bad = format!("{good}nos-init: proc /b/d uid=0 gid=2 capeff=0\nnos-init: proc /b/nos uid=3 gid=2 capeff=0\nnos-init: proc end\n");
+        assert!(snapshot_ok(&bad, &want).is_err(), "only the last report counts");
+        let id = "0123456789abcdef0123456789abcdef";
+        assert_eq!(machine_id(&format!("nos-init: machine-id [{id}]\n")).as_deref(), Some(id));
+        assert_eq!(machine_id("nos-init: machine-id []"), None);
+    }
 }
 
 /// Host test of init's GPT parser (`init/init.c`, `gpt_find`): the file is compiled with host gcc as `-DGPT_TEST -Dmain=init_main` (a test-only `main`

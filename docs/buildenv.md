@@ -6,8 +6,9 @@ Everything the Linux kernel's build needs on the host side, built from source wi
 - Source of truth: `sbom/buildenv.cdx.json` (CycloneDX; name, version, URL, SHA-256, order).
 - Shell and core tools: bash, coreutils, sed, grep, gawk, findutils, diffutils, tar, gzip, bzip2, xz, zstd, make, m4, jq.
 - Kernel-specific: bison, flex, bc (Gavin Howard's, GNU bc needs `ed`), perl, openssl (libcrypto), libelf (from elfutils, with zlib folded into `libelf.a`).
+- NOS-specific: cmake (NOS's aws-lc-sys builds libcrypto as a shared object with it, `AWS_LC_SYS_STATIC=0`); bundled libraries, no TLS.
 - Shims libelf needs on musl: argp-standalone, musl-fts, musl-obstack.
-- Deliberately absent (add when a kernel config needs it): kmod, pahole/BTF, cpio, python, rsync, ncurses, GCC plugins, readline in bash.
+- Deliberately absent (add when a kernel config needs it): kmod, pahole/BTF, cpio, python, ninja, rsync, ncurses, GCC plugins, readline in bash.
 
 ## How it is built
 - **Pass A** (`nos-build buildenv`): runs in the Debian builder, compiled by the toolchain. Debian shell/coreutils drive configure.

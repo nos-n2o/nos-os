@@ -1051,6 +1051,51 @@
           "value": "B8868C80BA62A1FFFAF5FDA9632D3A06589DA6B1"
         }
       ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/cmake@4.5.1",
+      "name": "cmake",
+      "version": "4.5.1",
+      "purl": "pkg:generic/cmake@4.5.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a79bf33cbe05686fdf79c2bbbcfe5e8e62ad16d3d540fa737cbedfeed41fb69e"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "27"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "github-tags"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "Kitware/CMake"
+        },
+        {
+          "name": "nos-os:sums",
+          "value": "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-SHA-256.txt"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-SHA-256.txt.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "CBA23971357C2E6590D9EFD3EC8FEF3A7BFB4EDA"
+        }
+      ]
     }
   ]
 }

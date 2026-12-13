@@ -12,7 +12,10 @@ Linux 6.12.116 (pinned in `sbom/toolchain.cdx.json`, the single place for the ke
   | VRF | `NET_VRF NET_L3_MASTER_DEV` | `rib/src/driver/linux.rs` |
   | bridge, VLAN, dummy, bonding, VXLAN, IPIP | `BRIDGE VLAN_8021Q DUMMY BONDING VXLAN NET_IPIP NET_IP_TUNNEL` | `interface/`, `fdb/`, `rib/` drivers |
   | multipath, tables | `IP_ADVANCED_ROUTER IP_MULTIPLE_TABLES IP_ROUTE_MULTIPATH IPV6_MULTIPLE_TABLES IPV6_ROUTER_PREF IP_MULTICAST` | `rib/CLAUDE.md` |
-  | tc (clsact, flower, fw, skbedit, gact) | `NET_SCHED NET_CLS NET_CLS_ACT NET_SCH_INGRESS NET_CLS_FLOWER NET_CLS_FW NET_ACT_SKBEDIT NET_ACT_GACT` | `fdb/src/driver/tc.rs` |
+  | tc (clsact, flower, fw, skbedit, gact, mirred, sample) | `NET_SCHED NET_CLS NET_CLS_ACT NET_SCH_INGRESS NET_CLS_FLOWER NET_CLS_FW NET_ACT_SKBEDIT NET_ACT_GACT NET_ACT_MIRRED NET_ACT_SAMPLE PSAMPLE` | `packaging/manifest.json`, `tc/`, `sflow/` |
+  | MPLS | `MPLS LWTUNNEL MPLS_ROUTING MPLS_IPTUNNEL` | manifest (`mpls_router`, `mpls_iptunnel`) |
+  | macvlan (VRRP) | `MACVLAN` | manifest `kernel.features` |
+  | multicast routing, PIM | `IP_MROUTE IP_MROUTE_MULTIPLE_TABLES IP_PIMSM_V2 IPV6_MROUTE IPV6_MROUTE_MULTIPLE_TABLES IPV6_PIMSM_V2` | manifest `kernel.features` |
   | LACP/LLDP raw L2 | `PACKET` | `l2-socket/src/lib.rs` |
   | TCP-MD5 / TCP-AO | `TCP_MD5SIG TCP_AO CRYPTO CRYPTO_MD5 CRYPTO_HMAC CRYPTO_SHA1 CRYPTO_CMAC CRYPTO_AES` | `tcp-auth/src/lib.rs` |
   | sysctls (`udp_l3mdev_accept`, `ip_forward`) | `SYSCTL PROC_SYSCTL` | `tools/e2e/src/phases/bgp.rs` |
@@ -25,12 +28,14 @@ Linux 6.12.116 (pinned in `sbom/toolchain.cdx.json`, the single place for the ke
   - `RANDOMIZE_KSTACK_OFFSET(_DEFAULT)`, `INIT_ON_FREE_DEFAULT_ON` (a few percent CPU on allocation-heavy paths), `PANIC_ON_OOPS` (cmdline has `panic=-1`: the machine reboots).
   - `STATIC_USERMODEHELPER` with an empty path: modprobe, request-key and a `core_pattern` pipe are refused. The image uses none (no modules, no keyutils, no core_pattern).
   - IOMMU: `INTEL_IOMMU` (default on), `AMD_IOMMU`, `IOMMU_DEFAULT_DMA_STRICT`, `EFI_DISABLE_PCI_DMA` (PCI DMA stays off until the kernel owns the IOMMU). Cost: about 100 KB of drivers that parse the firmware's DMAR/IVRS tables. Not exercised by `boot-test` (QEMU would need `intel-iommu` and a DMAR-aware setup); ponytail: config-only, add a q35 boot if hardware regressions appear.
-- `CONFIG_TMPFS_XATTR=y` (base): the rootfs is tmpfs and a cpio cannot carry xattrs, so `init` sets `security.capability` on the NOS daemons at boot (init.c, `--nos` images); without it tmpfs refuses security xattrs. Cost: user/trusted/security xattrs on tmpfs.
+- Attack surface of the NOS additions: MPLS forwarding is inert until `platform_labels` and per-interface `input` are set; multicast routing and PIM need CAP_NET_ADMIN to drive; `net/sched` actions have a history of use-after-free bugs, reachable only with CAP_NET_ADMIN (no user namespaces).
+- `CONFIG_TMPFS_XATTR=y` (base): historical, from when the rootfs was a tmpfs; capabilities are now xattrs of the ext4 root (docs/disk.md).
 - `kernel/forbidden.txt`: symbols that must stay off (`MODULES`, `BPF_SYSCALL`, `KEXEC`, `DEVMEM`, `IO_URING`, `KALLSYMS`, `PROC_KCORE`, `PROC_PAGE_MONITOR`, `VT`, `EFIVAR_FS`, `ACPI_TABLE_UPGRADE`, `CHECKPOINT_RESTORE`, `CROSS_MEMORY_ATTACH`, `COREDUMP`, `USER_NS`, `NET_NS`, `UTS_NS`, `IPC_NS`, `TIME_NS`, ...)
 - Namespaces: `NAMESPACES` and `PID_NS` only, because `vm.memfd_noexec` (set by init, issue #3) is registered by `PID_NS`. `NAMESPACES` turns the other namespaces on by default, so `hardening.config` switches them off and `forbidden.txt` enforces it (`IPC_NS` also needs `SYSVIPC`, which is off).. Symbols tinyconfig leaves on are also written as `# CONFIG_X is not set` in the fragments. `PERF_EVENTS` cannot be forbidden: `arch/x86/Kconfig` selects it unconditionally in 6.12 (lockdown refuses kernel-side perf instead; issue #3 sets `kernel.perf_event_paranoid=2`).
 
 ## Audit (fails the build)
 - Every `CONFIG_X=y` requested in a fragment must be `=y` in the final `.config`; every `# CONFIG_X is not set` must not be on; every forbidden symbol off. This caught `CONFIG_NEXTHOP` (nonexistent) and several tinyconfig defaults.
+- Every `kernel.modules` and `kernel.features` symbol of `image/nos-manifest.json` must be `=y`, and the SBOM kernel at least `kernel.min_version`. Fragments stay hand-written; `test_modules` (`cls_u32`) is not built (NOS's end-to-end tests use a container host's kernel).
 
 ## Reproducibility
 - Fixed build path, `KBUILD_BUILD_{TIMESTAMP,USER,HOST,VERSION}`, `LOCALVERSION=-nos`, prefix-map flags. `bzImage` is identical across rebuilds and across an image built via a Debian trixie instead of bookworm chain.

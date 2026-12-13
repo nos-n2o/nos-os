@@ -4,6 +4,7 @@ mod disk;
 mod sb;
 mod sign;
 mod nos;
+mod manifest;
 mod bootest;
 mod buildenv;
 mod docker;
@@ -32,7 +33,7 @@ const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the r
   keygen      --release --creds C              make the release keys + RANDSTRUCT seed (refuses an existing dir; keep it offline); docs/disk.md
   boot-test   [--out D] [--creds C] [--nos]                      QEMU/OVMF boot, login, persistence, tamper tests on the disk image (needs host qemu, OVMF, mtools, ...)
   rust        [--out D] [--upto V]              Rust compiler chain (in progress: mrustc -> rustc 1.90.0); docs/rust.md
-  nos         [--out D] [--src ../nos] [--pkg \"a b\"] [--dynamic]  build the NOS workspace offline with the image's Rust (vendored on the host)
+  nos         [--out D] [--src ../nos]           build NOS offline with the image's Rust, as its packaging/manifest.json says (vendored on the host)
   rust-smoke  [--out D]                        offline aws-lc-rs crate build with the image's rustc (vendored on the host)
   kernel-smoke                                 kernel host tools build inside the shipped image
   repro                                        toolchain built under bookworm and trixie: hashes must match
@@ -50,8 +51,8 @@ fn opt<'a>(a: &'a [String], k: &str) -> Option<&'a str> {
 
 fn dispatch(a: &[String]) -> Res<()> {
     let out = opt(a, "--out").unwrap_or("out");
-    // --nos: put the NOS daemons (nos-build nos --dynamic) into the disk image
-    let nos_dir = a.iter().any(|x| x == "--nos").then(|| format!("{out}/nos/target-dyn/release"));
+    // --nos: put the NOS daemons (nos-build nos) into the disk image
+    let nos_dir = a.iter().any(|x| x == "--nos").then(|| format!("{out}/nos"));
     let bout = opt(a, "--bout").map(String::from).unwrap_or(format!("{out}/passB"));
     let creds = opt(a, "--creds").unwrap_or("image");
     let release = a.iter().any(|x| x == "--release");
@@ -106,11 +107,11 @@ fn dispatch(a: &[String]) -> Res<()> {
         "kernel" => boot::kernel(&boot_dir, creds, release),
         "grub" => boot::grub(&boot_dir, creds, release),
         "boot" => image::boot(out, creds, release),
-        "disk" => disk::build(out, creds, nos_dir.as_deref(), creds, None, release),
+        "disk" => disk::build(out, creds, nos_dir.as_deref(), creds, None, release, false),
         "boot-test" => bootest::run_test(&boot_dir, nos_dir.as_deref(), creds),
         "kernel-smoke" => boot::smoke(),
         "rust-smoke" => rust::smoke(out),
-        "nos" => nos::build(out, opt(a, "--src").unwrap_or("../nos"), &opt(a, "--pkg").map(|v| v.split_whitespace().map(String::from).collect::<Vec<_>>()).unwrap_or_default(), a.iter().any(|x| x == "--dynamic")),
+        "nos" => nos::build(out, opt(a, "--src").unwrap_or("../nos")),
         "repro" => image::repro(base, suite),
         _ => Err(USAGE.into()),
     }

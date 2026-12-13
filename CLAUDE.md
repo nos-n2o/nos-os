@@ -20,9 +20,10 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 - Build helpers that run during a build must be linked statically (`--static`); builder detection leaking into binaries breaks reproducibility, so pin it in the recipe.
 
 ## Status and next steps (keep in sync with README.md)
-- Done and booted under QEMU/OVMF: toolchain, buildenv (pass A/B), kernel, GRUB, init, OpenSSH, serial login. All artifacts reproducible across Debian bookworm/trixie bootstraps.
+- Done and booted under QEMU/OVMF: toolchain, buildenv (pass A/B), kernel, GRUB, init, OpenSSH, serial login. All artifacts reproducible across Debian bookworm/trixie bootstraps, except the NOS disk image until NOS stops baking its build time (docs/rust.md).
 - Also done: disk image (verity root, persistent data, no initramfs) and GRUB signature enforcement (key under `<creds>/local/sign/`, gitignored).
-- Also done: ssh login of NOS users on NOS images (Linux-PAM + `pam_nos.so` + `nos-sshd`, per-role uids, an nscd for musl); NOS images have no bash and no root ssh (the default image keeps them for bring-up). `nos-restd` runs.
+- Also done: ssh login of NOS users on NOS images (Linux-PAM + `pam_nos.so` + `nos-sshd`, per-role uids, NOS's `nos-nscd` for musl); NOS images have no bash and no root ssh (the default image keeps them for bring-up). `nos-restd` runs.
+- Also done: the NOS image is generated from NOS's `packaging/manifest.json` (reviewed byte copy `image/nos-manifest.json`: binaries, capabilities, ids, directories, init's service, sysctls, kernel symbols; issue #14). Never edit the copy by hand: copy it from the NOS source after reviewing the diff (docs/rootfs.md).
 - Also done: IMA per-binary signatures and Secure Boot (cert enrolled only in the QEMU test; real hardware enrollment is manual).
 - Also done: release builds (`nos-build keygen --release`, `--release` on kernel/grub/boot/disk): `KIND` marker in `<creds>/local/sign/` keeps release and dev keys apart, release builds never create keys, `boot::stage()` refuses a non-NOS tree (docs/disk.md).
 - Also done: upstream signature checks (issue #1; six components are unsigned upstream and listed).

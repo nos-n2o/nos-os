@@ -58,7 +58,9 @@ pub fn bump(name: &str, new: &str) -> Res<()> {
         // the new release must verify against the pinned key before the SBOM is touched (a new signer needs its key added to sbom/keys by hand)
         let verdict = crate::verify::check(c, &tmp);
         let _ = fs::remove_file(&tmp);
-        let _ = fs::remove_file(format!("{}.sig", tmp.display()));
+        for ext in ["sig", "sums"] {
+            let _ = fs::remove_file(format!("{}.{ext}", tmp.display()));
+        }
         let verdict = verdict?;
         sbom::save(&path, &doc)?;
         println!("{name} {old} -> {new}  sha256 {sum}  {verdict}");

@@ -1,5 +1,5 @@
 //! Upstream signature check (issue #1): a component's tarball must carry a valid signature by the key pinned in the SBOM
-//! (`nos-os:sig` detached, or `nos-os:sums` a signed SHA-256 list, plus `nos-os:sig-key`, the primary fingerprint), or say why it cannot
+//! (`nos-os:sig` detached, `nos-os:sums` a signed SHA-256 list, or both: a detached signature of the list, plus `nos-os:sig-key`, the primary fingerprint), or say why it cannot
 //! (`nos-os:unsigned`). The key is read from `sbom/keys/<fingerprint>.asc` into a throwaway GNUPGHOME: nothing is fetched at build time.
 //! An expired key is accepted (upstreams rotate; the signature predates the expiry or gpg would say BADSIG); a revoked one is not.
 //! ponytail: the pinned fingerprints were themselves taken from the keyservers/keyrings (TOFU, once, reviewable in git); no web-of-trust.
@@ -17,14 +17,19 @@ pub fn check(c: &Value, file: &Path) -> Res<String> {
         return Ok(format!("unsigned ({why})"));
     }
     let key = prop(c, "nos-os:sig-key").ok_or("no signature record (nos-os:sig-key or nos-os:unsigned)")?.to_uppercase();
-    let (url, sums) = match (prop(c, "nos-os:sig"), prop(c, "nos-os:sums")) {
-        (Some(u), _) => (u, false),
-        (_, Some(u)) => (u, true),
+    // `sig` alone: detached signature of the tarball. `sums` alone: clearsigned SHA-256 list. Both (CMake): detached signature of the list.
+    let (url, list_url) = match (prop(c, "nos-os:sig"), prop(c, "nos-os:sums")) {
+        (Some(s), l) => (s, l),
+        (_, Some(u)) => (u, None),
         _ => return Err("nos-os:sig-key without nos-os:sig or nos-os:sums".into()),
     };
+    let sums = prop(c, "nos-os:sums").is_some();
     let sig = format!("{}.sig", file.display());
-    if !Path::new(&sig).exists() {
-        crate::fetch::download(url, Path::new(&sig))?;
+    let list = format!("{}.sums", file.display());
+    for (u, to) in [(Some(url), &sig), (list_url, &list)] {
+        if let Some(u) = u.filter(|_| !Path::new(to).exists()) {
+            crate::fetch::download(u, Path::new(to))?;
+        }
     }
     let home = std::env::temp_dir().join(format!("nos-gpg-{}", std::process::id()));
     let _ = fs::remove_dir_all(&home);
@@ -37,7 +42,11 @@ pub fn check(c: &Value, file: &Path) -> Res<String> {
             return Err(format!("cannot import sbom/keys/{key}.asc: {}", String::from_utf8_lossy(&imp.stderr)).into());
         }
         let plain = home.join("plain");
-        let o = if sums { gpg(&["--output", &plain.to_string_lossy(), "--decrypt", &sig])? } else { gpg(&["--verify", &sig, &file.to_string_lossy()])? };
+        let o = match (sums, list_url) {
+            (true, None) => gpg(&["--output", &plain.to_string_lossy(), "--decrypt", &sig])?,
+            (true, Some(_)) => gpg(&["--verify", &sig, &list])?,
+            _ => gpg(&["--verify", &sig, &file.to_string_lossy()])?,
+        };
         let st = String::from_utf8_lossy(&o.stdout);
         // VALIDSIG <signing fpr> <date> <ts> <expire> <ver> <res> <pk> <hash> <class> <primary fpr>
         let primary = st.lines().find(|l| l.starts_with("[GNUPG:] VALIDSIG ")).and_then(|l| l.split(' ').last());
@@ -47,7 +56,8 @@ pub fn check(c: &Value, file: &Path) -> Res<String> {
         if sums {
             let name = file.file_name().unwrap().to_string_lossy();
             let want = format!("{}  {name}", sbom::sha(c).ok_or("no SHA-256")?);
-            if !fs::read_to_string(&plain)?.lines().any(|l| l == want) {
+            let signed = if list_url.is_some() { Path::new(&list) } else { &plain };
+            if !fs::read_to_string(signed)?.lines().any(|l| l == want) {
                 return Err(format!("{name}: the signed sums list does not contain the SBOM hash").into());
             }
         }

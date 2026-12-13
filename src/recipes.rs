@@ -62,6 +62,14 @@ pub fn build(s: &Session, name: &str, c: &Ctx) -> Res<()> {
         "bzip2" => make(&["CC=gcc", "AR=ar", "RANLIB=ranlib", &format!("CFLAGS={} -D_FILE_OFFSET_BITS=64", c.cflags), "LDFLAGS=--static", &format!("PREFIX={p}"), "install"]),
         // Only libelf is needed (kernel objtool). configure's __thread probe links with -shared, which clashes with the
         // global --static; musl does support __thread, so answer it ourselves.
+        // Needed by NOS's aws-lc-sys (AWS_LC_SYS_STATIC=0 builds libcrypto as a shared object through CMake). Build image only.
+        // Bundled libraries, no TLS (nothing is downloaded by a build), no docs or help.
+        "cmake" => {
+            s.run(&["./bootstrap", &format!("--prefix={p}"), &format!("--parallel={}", c.j), "--", "-DCMAKE_USE_OPENSSL=OFF", "-DBUILD_TESTING=OFF"])?;
+            make(&[])?;
+            s.run(&["make", "install"])?;
+            s.run(&["find", &format!("{p}/share"), "-mindepth", "2", "-maxdepth", "2", "-path", "*cmake*", "-name", "Help", "-exec", "rm", "-rf", "{}", "+"])
+        }
         "elfutils" => {
             let mut v = vec!["./configure"];
             v.extend(&gnu);
