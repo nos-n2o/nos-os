@@ -30,7 +30,7 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 | NOS daemons and `nos` shell on the image (musl, shared objects) | Done: generated from NOS's `packaging/manifest.json` (reviewed copy `image/nos-manifest.json`): every daemon, file capabilities, role uids, directories, sysctls, kernel symbols, `/etc/machine-id`; no source patching; [docs/rootfs.md](docs/rootfs.md) |
 | Anti-rollback: `nos.epoch=` on the signed cmdline vs `/var/lib/nos/epoch`; lower or missing epoch powers off; file-based, TPM later; [docs/init.md](docs/init.md) | Done (`boot-test` checks it); `image/epoch` bumped by hand, `--release` records it |
 | Release builds | Done: `nos-build keygen --release --creds <dir>`, then `kernel\|grub\|boot\|disk --release --creds <dir>` (+ `--nos`): release keys only (`KIND` marker), never created by a build, no dev entry in the tree; [docs/disk.md](docs/disk.md) |
-| CI (tests, images against NOS, published build image instead of hours of compiling, reusable dev-image workflow for NOS) | Written ([docs/ci.md](docs/ci.md)); needs the owner's first `nos-build publish` |
+| CI (tests, images against NOS, published build image instead of hours of compiling, reusable dev-image workflow for NOS) | Done ([docs/ci.md](docs/ci.md)); publishing is the owner's, by hand |
 | Upstream signature checks | Done: 44 of 50 SBOM components verified against pinned keys (`sbom/keys/`), 6 unsigned upstream and listed (`nos-build verify-sbom`) |
 
 ## How it fits together
