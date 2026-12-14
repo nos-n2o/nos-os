@@ -6,23 +6,25 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 
 - **Safety first, smallest surface.** Every kernel option, package, binary, setuid bit, listening socket and writable path must justify itself. Default is absent.
 - **Reproducible and verifiable.** Same inputs → same image; pin and hash every upstream input.
-- **No shell, no package manager, no compiler in the runtime image** unless an issue explicitly argues for it. Exception, temporary: the bring-up rootfs ships bash for the serial/ssh login until `nos` is the login program. NOS's runtime image already has no `ip`/`iproute2`.
+- **No shell, no package manager, no compiler in the runtime image** unless an issue explicitly argues for it. The dev image (`--dev`, never released) is the one exception: bash, root ssh, busybox applets, `ip`, `tcpdump`, test tools (`DEV_FILES` in `src/boot.rs`; prod builds refuse them).
 - Document what the image *removes* as carefully as what it adds (`docs/`).
 - Mark deliberate corner-cuts with `ponytail:` comments naming the ceiling.
 
 ## Layout
-- `sbom/*.cdx.json` are the only lists of what gets built (toolchain, buildenv, boot, rootfs). `src/` (Rust) drives every stage; per-component flags are in `src/recipes.rs`.
-- Chain (all `nos-build <command>`, run from the repo root): `toolchain` -> `buildenv` (pass A) -> `buildenv-b` (pass B, FROM scratch) -> `image` -> `boot` (kernel, grub) -> `disk` (GPT: signed ESP, dm-verity root, data) -> `boot-test` (host: QEMU/OVMF). Details in `docs/toolchain.md`, `docs/buildenv.md`, `docs/kernel.md`, `docs/boot.md`, `docs/init.md`, `docs/rootfs.md`.
-- Credentials (ssh keys, root hash) are build inputs under `image/` / `image/local/` (gitignored), never committed. The bring-up serial shell and root ssh are temporary: `nos` becomes the login program.
+- `sbom/*.cdx.json` are the only lists of what gets built (toolchain, buildenv, boot, rootfs, rust, dev; `dev.cdx.json` is what only the dev image gets). `src/` (Rust) drives every stage; per-component flags are in `src/recipes.rs` (dev tools: `src/dev.rs`).
+- Chain (all `nos-build <command>`, run from the repo root): `toolchain` -> `buildenv` (pass A) -> `buildenv-b` (pass B, FROM scratch) -> `image` -> `boot` (kernel, grub) -> `nos` -> `disk --nos|--dev` (GPT: signed ESP, dm-verity root, data) / `container [--dev]` -> `boot-test`, `container-test` (host); `release vX.Y.Z` runs all of it plus the NOS e2e suite. Details in `docs/toolchain.md`, `docs/buildenv.md`, `docs/kernel.md`, `docs/boot.md`, `docs/init.md`, `docs/rootfs.md`, `docs/container.md`, `docs/release.md`.
+- Credentials (ssh keys, root hash) are build inputs under `image/` / `image/local/` (gitignored), never committed, and only the dev image takes them.
+- Never publish images or releases, push tags or create GitHub releases without the owner's approval.
 - Each SBOM component has `nos-os:datasource`/`nos-os:package` (or `nos-os:frozen`) properties that Renovate reads (`renovate.json`, `docs/sbom-updates.md`); `nos-build sbom-update` checks locally, `nos-build sbom-bump` rewrites version/URL/hash. New component: add those properties.
 - `nos-build` (this repo's one Rust binary: `src/`, vendored deps in `vendor/`, `cargo build --release`) is the whole build and the only entry point: no Makefile, no bash/shell scripts. It orchestrates from outside the containers (`docker exec` argv, nothing copied in) and is never part of an image. Every stage must keep the artifact hashes (docs/boot.md, README). Output is terse (log in `out/nos-build-*.log`, `-v` streams). Plan: docs/rust.md.
 - Every SBOM component needs `nos-os:sig`/`nos-os:sums` + `nos-os:sig-key` (key in `sbom/keys/`) or `nos-os:unsigned` + reason; `nos-build fetch`/`verify-sbom` enforce it (src/verify.rs).
 - Build helpers that run during a build must be linked statically (`--static`); builder detection leaking into binaries breaks reproducibility, so pin it in the recipe.
 
 ## Status and next steps (keep in sync with README.md)
-- Done and booted under QEMU/OVMF: toolchain, buildenv (pass A/B), kernel, GRUB, init, OpenSSH, serial login. All artifacts reproducible across Debian bookworm/trixie bootstraps, except the NOS disk image until NOS stops baking its build time (docs/rust.md).
+- Done and booted under QEMU/OVMF: toolchain, buildenv (pass A/B), kernel, GRUB, init, OpenSSH, serial login. All artifacts reproducible across Debian bookworm/trixie bootstraps.
 - Also done: disk image (verity root, persistent data, no initramfs) and GRUB signature enforcement (key under `<creds>/local/sign/`, gitignored).
-- Also done: ssh login of NOS users on NOS images (Linux-PAM + `pam_nos.so` + `nos-sshd`, per-role uids, NOS's `nos-nscd` for musl); NOS images have no bash and no root ssh (the default image keeps them for bring-up). `nos-restd` runs.
+- Also done: ssh login of NOS users (Linux-PAM + `pam_nos.so` + `nos-sshd`, per-role uids, NOS's `nos-nscd` for musl); prod images have no bash and no root ssh. `nos-restd` runs.
+- Also done: prod container (`docs/container.md`), dev profile of disk and container (`--dev`), `nos-build release` (`docs/release.md`). The bring-up image without NOS is gone.
 - Also done: the NOS image is generated from NOS's `packaging/manifest.json` (reviewed byte copy `image/nos-manifest.json`: binaries, capabilities, ids, directories, init's service, sysctls, kernel symbols; issue #14). Never edit the copy by hand: copy it from the NOS source after reviewing the diff (docs/rootfs.md).
 - Also done: IMA per-binary signatures and Secure Boot (cert enrolled only in the QEMU test; real hardware enrollment is manual).
 - Also done: release builds (`nos-build keygen --release`, `--release` on kernel/grub/boot/disk): `KIND` marker in `<creds>/local/sign/` keeps release and dev keys apart, release builds never create keys, `boot::stage()` refuses a non-NOS tree (docs/disk.md).

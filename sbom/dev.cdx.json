@@ -1,0 +1,211 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "nos-os-dev",
+      "version": "0"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/busybox@1.38.0",
+      "name": "busybox",
+      "version": "1.38.0",
+      "purl": "pkg:generic/busybox@1.38.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://busybox.net/downloads/busybox-1.38.0.tar.bz2"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "1"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://busybox.net/downloads/"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://busybox.net/downloads/busybox-1.38.0.tar.bz2.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "C9E9416F76E610DBD09D040F47B70C55ACC9965B"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/iproute2@7.3.0",
+      "name": "iproute2",
+      "version": "7.3.0",
+      "purl": "pkg:generic/iproute2@7.3.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5c1789d290bba048a6135ed1ab81b0402dd0fb528d1f1421765c42b1fc3d6289"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://mirrors.edge.kernel.org/pub/linux/utils/net/iproute2/iproute2-7.3.0.tar.xz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "2"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "custom.index"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "https://mirrors.edge.kernel.org/pub/linux/utils/net/iproute2/"
+        },
+        {
+          "name": "nos-os:sums",
+          "value": "https://mirrors.edge.kernel.org/pub/linux/utils/net/iproute2/sha256sums.asc"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "B8868C80BA62A1FFFAF5FDA9632D3A06589DA6B1"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/libpcap@1.11.1",
+      "name": "libpcap",
+      "version": "1.11.1",
+      "purl": "pkg:generic/libpcap@1.11.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ac3b1ee6c6b3a52f77d530b4b54d08f8adcb9929c2c47ac5bfd3db70e73df6da"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://www.tcpdump.org/release/libpcap-1.11.1.tar.xz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "3"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "github-tags"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "the-tcpdump-group/libpcap"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://www.tcpdump.org/release/libpcap-1.11.1.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "1F166A5742ABB9E0249A8D30E089DEF1D9C15D0D"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/tcpdump@4.99.7",
+      "name": "tcpdump",
+      "version": "4.99.7",
+      "purl": "pkg:generic/tcpdump@4.99.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "39675dfa06fb0e99be8da5d4a1784acbaab58ae0870231d956ff7870cb99eec1"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://www.tcpdump.org/release/tcpdump-4.99.7.tar.xz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "4"
+        },
+        {
+          "name": "nos-os:datasource",
+          "value": "github-tags"
+        },
+        {
+          "name": "nos-os:package",
+          "value": "the-tcpdump-group/tcpdump"
+        },
+        {
+          "name": "nos-os:sig",
+          "value": "https://www.tcpdump.org/release/tcpdump-4.99.7.tar.xz.sig"
+        },
+        {
+          "name": "nos-os:sig-key",
+          "value": "1F166A5742ABB9E0249A8D30E089DEF1D9C15D0D"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/pamtester@0.1.2",
+      "name": "pamtester",
+      "version": "0.1.2",
+      "purl": "pkg:generic/pamtester@0.1.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "83633d0e8a4f35810456d9d52261c8ae0beb9148276847cae8963505240fb2d5"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://downloads.sourceforge.net/project/pamtester/pamtester/0.1.2/pamtester-0.1.2.tar.gz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "nos-os:order",
+          "value": "5"
+        },
+        {
+          "name": "nos-os:frozen",
+          "value": "0.1.2 (2005) is the last release"
+        },
+        {
+          "name": "nos-os:unsigned",
+          "value": "upstream (SourceForge) publishes no signature; hash pinned"
+        }
+      ]
+    }
+  ]
+}

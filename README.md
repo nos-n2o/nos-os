@@ -18,15 +18,18 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 | Linux 6.12 kernel (`bzImage`, EFI stub) | Done: tinyconfig + NOS needs, hardened, no modules |
 | GRUB 2.12 (x86_64-efi) | Done: one self-contained `grubx64.efi` |
 | Init, OpenSSH, serial login | Done, booted and tested under QEMU/OVMF |
+| Prod container image from the same tree as the disk, checked under a documented run contract | Done (`nos-build container`, `container-test`; [docs/container.md](docs/container.md)) |
+| Dev image (disk and container): prod plus shell, root ssh, debugging and test tools for the NOS e2e suite | Done (`--dev`; [docs/rootfs.md](docs/rootfs.md)) |
+| `nos-build release vX.Y.Z`: build, test (e2e suite included), signed disk, container, checksums | Done ([docs/release.md](docs/release.md)); nothing is tagged or published. Proven end to end against nos 91c9767c |
 | Disk image: GPT, dm-verity read-only root, persistent data (mounted by the PARTUUID on the signed cmdline, only from the root's disk), no initramfs | Done ([docs/disk.md](docs/disk.md)) |
 | Per-binary signatures: IMA appraisal, `security.ima` on every executable and library, unsigned code refused (`EACCES`) | Done (`boot-test` checks it) |
 | Signed boot chain: GRUB enforces a per-creds key on the kernel and `cmdline.cfg` (which holds the root hash) | Done |
 | Secure Boot: signed `grubx64.efi` and kernel, key enrolled in OVMF for the test | Done (`boot-test` refuses an unsigned bootloader); enrolling on real hardware is manual |
-| NOS users over ssh: Linux-PAM, `pam_nos.so`, `nos-sshd` in a VRF, per-role uids, NOS's `nos-nscd` for musl | Done on NOS images: no bash, no root ssh; `boot-test --nos` logs in as `admin` over ssh |
+| NOS users over ssh: Linux-PAM, `pam_nos.so`, `nos-sshd` in a VRF, per-role uids, NOS's `nos-nscd` for musl | Done: no bash, no root ssh; `boot-test --nos` logs in as `admin` over ssh |
 | Rust 1.100.1 (rustc, cargo; musl-hosted) in the build image, bootstrapped from source via mrustc | Done (`nos-build rust`, docs/rust.md); not in the runtime image |
 | NOS daemons and `nos` shell on the image (musl, shared objects) | Done: generated from NOS's `packaging/manifest.json` (reviewed copy `image/nos-manifest.json`): every daemon, file capabilities, role uids, directories, sysctls, kernel symbols, `/etc/machine-id`; no source patching; [docs/rootfs.md](docs/rootfs.md) |
 | Anti-rollback: `nos.epoch=` on the signed cmdline vs `/var/lib/nos/epoch`; lower or missing epoch powers off; file-based, TPM later; [docs/init.md](docs/init.md) | Done (`boot-test` checks it); `image/epoch` bumped by hand, `--release` records it |
-| Release builds | Done: `nos-build keygen --release --creds <dir>`, then `kernel\|grub\|boot\|disk --release --creds <dir>` (+ `--nos`): release keys only (`KIND` marker), never created by a build, NOS-only tree enforced; [docs/disk.md](docs/disk.md) |
+| Release builds | Done: `nos-build keygen --release --creds <dir>`, then `kernel\|grub\|boot\|disk --release --creds <dir>` (+ `--nos`): release keys only (`KIND` marker), never created by a build, no dev entry in the tree; [docs/disk.md](docs/disk.md) |
 | Upstream signature checks | Done: 44 of 50 SBOM components verified against pinned keys (`sbom/keys/`), 6 unsigned upstream and listed (`nos-build verify-sbom`) |
 
 ## How it fits together
@@ -37,8 +40,10 @@ sbom/*.cdx.json  ->  nos-build toolchain      musl GCC + binutils, built twice s
                  ->  nos-build buildenv-b     same deps rebuilt inside a FROM scratch image               pass B (shipped)
                  ->  nos-build image          nos-os-buildenv: toolchain + pass B, nothing else
                  ->  nos-build boot           kernel + GRUB (signing key embedded), offline in that image
-                 ->  nos-build disk           GPT image: signed ESP, dm-verity ext4 root (init, sshd, NOS; bash only in the default image), persistent data
-                 ->  nos-build boot-test      boots them under QEMU/OVMF on the host and logs in
+nos source       ->  nos-build nos            the NOS workspace, offline, as its packaging/manifest.json says
+                 ->  nos-build disk --nos     GPT image: signed ESP, dm-verity ext4 root (init, sshd, NOS), persistent data
+                 ->  nos-build container      the same tree as a container image archive
+                 ->  nos-build boot-test      boots the disk under QEMU/OVMF on the host and logs in
 ```
 
 - **SBOM is the input.** `sbom/toolchain.cdx.json`, `buildenv.cdx.json`, `boot.cdx.json`, `rootfs.cdx.json` (CycloneDX) list every upstream component with version, URL and SHA-256. The build refuses any file whose hash differs, so what is audited is what is built.
@@ -47,17 +52,20 @@ sbom/*.cdx.json  ->  nos-build toolchain      musl GCC + binutils, built twice s
 
 ## Quick start
 
-Host needs: `docker`, `cargo` (builds the one binary, `nos-build`), `curl`, `zstd`, `tar`. For `boot-test` also: `qemu-system-x86_64`, OVMF, KVM, `mtools`, `sgdisk`, `ssh`, `mkpasswd`, `dosfstools`. Output goes to `out/` (override with `--out DIR`).
+Host needs: `docker`, `cargo` (builds the one binary, `nos-build`), `curl`, `zstd`, `tar`. For `boot-test` also: `qemu-system-x86_64`, OVMF, KVM, `mtools`, `sgdisk`, `ssh`, `mkpasswd`, `dosfstools`; for `container-test`: `curl`, `ssh`, the `vrf` module. Output goes to `out/` (override with `--out DIR`).
 
 ```
 cargo build --release                      # the one binary; it drives the whole workflow (no Makefile, no scripts)
 alias nos-build=target/release/nos-build   # or: cargo run --release -- <command>
 
-nos-build all                              # whole build, ~1-2 h of compiling -> out/boot/ (+ SHA256SUMS)
-nos-build disk [--nos]                     # GPT disk: ESP + dm-verity ext4 root + persistent data (docs/disk.md)
-nos-build boot-test [--nos] [--disk]       # boots it in QEMU, serial + ssh logins; --nos: with the NOS daemons (build them first: nos-build nos)
+nos-build all                              # toolchain to kernel + GRUB, ~1-2 h of compiling -> out/boot/ (+ SHA256SUMS)
 nos-build rust                             # mrustc -> rustc 1.90 -> ... -> 1.100.1 (musl host), ~5 h; out/rust.tar.zst, then `nos-build image`
-nos-build nos [--src ../nos]                # build the NOS workspace offline with that Rust, as its packaging/manifest.json says
+nos-build nos [--dev] [--src ../nos]       # build the NOS workspace offline with that Rust, as its packaging/manifest.json says
+nos-build disk --nos|--dev                 # GPT disk: ESP + dm-verity ext4 root + persistent data (docs/disk.md)
+nos-build boot-test --nos|--dev            # boots it in QEMU: prod through `nos`, dev through its root shell
+nos-build container [--dev]                # the same tree as a container image (docs/container.md)
+nos-build container-test                   # runs the prod container under its documented contract
+nos-build release vX.Y.Z --creds <keys>    # build, test and write out/release/vX.Y.Z (docs/release.md), 4-5 h
 nos-build rust-smoke                       # offline build of an aws-lc-rs crate with that rustc
 nos-build kernel-smoke                     # kernel host tools build inside the shipped image
 nos-build repro                            # toolchain built twice (bookworm, trixie builders): hashes must match
@@ -68,20 +76,20 @@ nos-build                                  # all commands
 
 Output is terse: one line per component (`[3/21] bash 5.2.32 ... ok 42s`); the full build log is in `out/nos-build-<stage>.log` and is shown on failure. `-v` streams it instead.
 
-`out/boot/` then holds `bzImage`, `grubx64.efi`, `config`, `System.map`; `out/disk/nos.img` is the bootable disk.
+`out/boot/` then holds `bzImage`, `grubx64.efi`, `config`, `System.map`; `out/disk/nos.img` is the bootable disk, `out/disk-dev/nos.img` the dev one, `out/container/nos-container.tar` the container.
 
-To be able to log in over ssh, add public keys to `image/authorized_keys` and optionally a password hash (`mkpasswd -m sha-512`) in the gitignored `image/local/root.hash`, then `nos-build disk`. The default image has root locked and no keys: no remote login. Credentials are build inputs and never committed.
+Prod images have no root login and read no credentials: NOS users log in with their NOS password. The dev image takes public keys from `image/authorized_keys` and optionally a password hash (`mkpasswd -m sha-512`) from the gitignored `image/local/root.hash`. Credentials are build inputs and never committed.
 
 ## What is in the image
 
 - **Kernel**: tinyconfig plus tracked fragments in `kernel/fragments/`: x86_64, EFI stub, serial console, virtio, the networking NOS uses (VRF, bridge, bonding, VXLAN, tc, TCP-MD5/AO, ...) and hardening incl. GCC plugins RANDSTRUCT_FULL and STACKLEAK (KASLR, stack protector, FORTIFY, hardened usercopy, init-on-alloc and init-on-free, kernel stack offset randomisation, PTI, retpoline, seccomp), **lockdown forced to confidentiality**, Yama, no usermode helpers, panic on oops, Intel/AMD IOMMU on in strict mode. **No modules**, no BPF syscall, kexec, /dev/mem, io_uring, kallsyms, /proc/kcore, VT, efivarfs. The build fails if a requested option does not survive Kconfig or a forbidden one (`kernel/forbidden.txt`) is on. Why each option exists: [docs/kernel.md](docs/kernel.md).
 - **GRUB**: UEFI only, one `grubx64.efi` with an explicit minimal module list and its config embedded. No module directory on disk.
 - **Init** (`init/init.c`, ~190 lines of C): mounts, optional static IP from the kernel cmdline (`nos.ip=A.B.C.D/N`, absent means no network), a compile-time service table, reaping, power signals, and a table of hardening sysctls written first (a failed write powers off). No config file or dependency graph on purpose. [docs/init.md](docs/init.md)
-- **ssh**: OpenSSH `sshd` only, dynamically linked against musl (`/lib/ld-musl-x86_64.so.1`), `libcrypto.so.3` and `libz.so.1` (no client, scp or sftp). Default image: PAM-less, key and password login for now. NOS images: built `--with-pam` (Linux-PAM from the SBOM, `pam_nos.so`), NOS users log in with their NOS password over `nos-sshd` and land in `nos` (`docs/rootfs.md`), next to the bring-up root ssh, host key generated at each boot. [docs/rootfs.md](docs/rootfs.md)
-- **Serial console**: GRUB, kernel and a login program on `ttyS0` (115200 8N1).
+- **ssh**: OpenSSH `sshd` only, dynamically linked against musl (`/lib/ld-musl-x86_64.so.1`), `libcrypto.so.3`, `libz.so.1` and Linux-PAM (no client, scp or sftp). It runs only as `sshd -i` under `nos-sshd`: NOS users log in with their NOS password and land in `nos`. [docs/rootfs.md](docs/rootfs.md)
+- **Serial console**: GRUB, kernel and `nos` itself on `ttyS0` (115200 8N1), as uid `nos` (991); it authenticates through the watchdog (argon2id). First boot seeds `admin`/`admin`: change it.
 
-### Bring-up shortcuts (temporary, by design)
-- In the default image the serial console gives an **unauthenticated bash**, and ssh allows root with key or password. In a NOS image (`-DNOS`, `disk --nos`) the serial console runs `nos` itself as uid `nos` (991) (it authenticates through the watchdog, argon2id; first boot seeds `admin`/`admin`: change it). ssh: NOS users log in through PAM and the watchdog (`nos-sshd`), the root bring-up ssh and bash are still there until the boot test no longer needs them.
+### Dev image only
+- The serial console gives an **unauthenticated root bash** and root can log in over ssh (port 2022). Plus debugging and test tools. It is never released: prod builds refuse every file of the overlay. [docs/rootfs.md](docs/rootfs.md)
 
 ## Reproducibility
 
@@ -92,7 +100,8 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 | Toolchain tar | `4eba90b0` | hardened defaults + plugin-capable dynamic gcc; bookworm vs trixie identical (`nos-build repro`). Was `f9c72945` |
 | Buildenv (pass B) tar | `6c07a832` | with cmake; one build since (the two-build check was `864f9240`, before e2fsprogs) |
 | Rust `rust.tar` (1.100.1, musl host) | `1874e6ed` | final step built twice from a clean source tree (same glibc 1.99.0 stage0): identical; intermediate steps cached; chain across bootstraps not rechecked. Was `94e193f9` (1.99.0) |
-| Disk image `out/disk/nos.img` (`--nos`) | not reproducible | NOS bakes its build time into `nos-ztpd` (docs/rust.md). For one NOS build the disk stage is deterministic (built twice: identical), given the same `<creds>/local/sign` keys; the IMA and gpg signatures are deterministic. Needs `SOURCE_DATE_EPOCH` for mtools/mkfs.fat dir timestamps and a fixed signing time for sbsign |
+| Disk image `out/disk/nos.img` (`--nos`) | `32311b65` | nos 0707ad57, built twice from a clean `out/nos/target`: identical (NOS's build time is the source commit's, `SOURCE_DATE_EPOCH`). Needs the same `<creds>/local/sign` keys; the IMA and gpg signatures are deterministic, mtools/mkfs.fat get `SOURCE_DATE_EPOCH` and sbsign a fixed signing time |
+| Container `nos-container.tar` (prod) | `97d32c86` | same NOS builds: identical. No key material in it |
 | `bzImage` / `grubx64.efi` | `ca88e06f` / `fd0a6884` | with the manifest's MPLS, multicast and tc symbols (issue #14); built twice: identical. IMA appraisal, lockdown (confidentiality), Yama, PID_NS only (no other namespaces), IOMMU, no initramfs support; `grubx64.efi` embeds the boot signing public key. `bzImage` depends on the RANDSTRUCT seed (`image/local/randstruct.seed`) and `grubx64.efi` on the signing key (`image/local/sign/`), both generated on first build and secret: comparable only between builds sharing them |
 
 Hashes are of the uncompressed tar/cpio because zstd output differs between zstd versions.
@@ -103,26 +112,24 @@ Things that broke reproducibility on the way, now fixed (worth knowing if you ad
 
 - **Upstream signatures** are checked for 44 of 50 components against keys pinned in `sbom/keys/` (the fingerprints came from keyservers once; see [docs/toolchain.md](docs/toolchain.md)). perl, jq, isl, musl-fts, musl-obstack and mrustc publish none: their hashes stay trust-on-first-use. [Issue #1](https://github.com/nos-n2o/nos-os/issues/1).
 - Upstream releases are tracked by Renovate (PRs, never auto-merged): [docs/sbom-updates.md](docs/sbom-updates.md).
-- Shipped binaries are musl: `init` is static; bash, sshd and ssh-keygen are dynamic against the three shared objects in the rootfs `/lib`. Nothing from the Debian bootstrap is in the result.
-- Default image: no remote login possible until you provide credentials.
+- Shipped binaries are musl: `init` is static; NOS and sshd are dynamic against the shared objects in the rootfs `/lib`. Nothing from the Debian bootstrap is in the result.
 
 ## Repository layout
 
 ```
 sbom/        CycloneDX lists of every upstream input (the source of truth); sbom/keys/ the pinned upstream signing keys
-src/ vendor/  nos-build: the one Rust binary that drives the whole workflow (recipes in src/recipes.rs)
+src/ vendor/  nos-build: the one Rust binary that drives the whole workflow (recipes in src/recipes.rs; dev tools in src/dev.rs)
 docker/      builder (Debian, pinned by digest + apt snapshot) and the FROM scratch image
 kernel/      config fragments and the forbidden-option list
 boot/        GRUB config embedded in grubx64.efi
 init/        PID 1
-image/       files that go into the rootfs (passwd, sshd_config, ...) and credential inputs
-docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
+image/       files that go into the rootfs (passwd, ...; image/dev/ for the dev image only) and credential inputs
+docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs, disk, container, release
 .claude/     issue-driven agent workflow (/issue); see CLAUDE.md
 ```
 
 ## Roadmap
 
-- `nos` as the login program of the default image, and a container image from the same manifest (issues #15, #16, #18).
 - NOS users already log in over ssh (PAM + nos-sshd, `docs/rootfs.md`); restrict ssh to chosen NOS users (NOS #1001).
 - Installer for the disk image and Secure Boot key enrollment on real hardware (sb.crt as db; today manual).
 - Real NIC drivers per target hardware.
@@ -130,6 +137,6 @@ docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 
 ## Documentation
 
-[toolchain](docs/toolchain.md) · [buildenv](docs/buildenv.md) · [kernel](docs/kernel.md) · [SBOM updates](docs/sbom-updates.md) · [boot](docs/boot.md) · [init](docs/init.md) · [rootfs and ssh](docs/rootfs.md) · [disk](docs/disk.md) · [rust](docs/rust.md)
+[toolchain](docs/toolchain.md) · [buildenv](docs/buildenv.md) · [kernel](docs/kernel.md) · [SBOM updates](docs/sbom-updates.md) · [boot](docs/boot.md) · [init](docs/init.md) · [rootfs and ssh](docs/rootfs.md) · [disk](docs/disk.md) · [container](docs/container.md) · [release](docs/release.md) · [rust](docs/rust.md)
 
 Work is issue-driven: the `/issue` Claude Code command plans and implements labelled GitHub issues (`.claude/`).

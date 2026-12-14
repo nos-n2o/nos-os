@@ -1,6 +1,6 @@
 //! Host-side workflow (was the Makefile): the builder image, FROM scratch staging, pass B, checksums, repro, `all`.
 //! Host tools only (docker, tar, zstd); no shell anywhere.
-use crate::{boot, buildenv, disk, sbom::{self, Res}, toolchain, ui};
+use crate::{boot, buildenv, sbom::{self, Res}, toolchain, ui};
 use std::{
     fs,
     os::unix::fs::{symlink, PermissionsExt},
@@ -114,7 +114,7 @@ pub fn repro(base: Option<&str>, suite: Option<&str>) -> Res<()> {
     }
 }
 
-/// The whole build, in order (stages are not independent). boot-test needs host QEMU/OVMF, so it stays separate.
+/// The whole build down to kernel + GRUB, in order (stages are not independent). Images need NOS (nos, disk, container); boot-test needs host QEMU/OVMF.
 pub fn all(out: &str, base: Option<&str>, suite: Option<&str>, creds: &str) -> Res<()> {
     let bout = format!("{out}/passB");
     builder(base, suite)?;
@@ -122,8 +122,7 @@ pub fn all(out: &str, base: Option<&str>, suite: Option<&str>, creds: &str) -> R
     buildenv::build(&buildenv::Opts { image: "nos-os-builder".into(), toolchain: format!("{out}/toolchain.tar.zst"), out: out.into(), boot: None, only: vec![] })?;
     buildenv_b(out, &bout)?;
     image(out, &bout)?;
-    boot(out, creds, false)?;
-    disk::build(out, creds, None, creds, None, false, false)
+    boot(out, creds, false)
 }
 
 /// kernel + GRUB + checksums, in <out>/boot.

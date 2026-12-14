@@ -1,6 +1,6 @@
-# Bring-up sshd (root, key or password). NOS users log in through nos-sshd + PAM instead (docs/rootfs.md); this one goes once the boot test no longer needs it.
-Port 22
-HostKey /var/lib/nos/ssh/ssh_host_ed25519_key
+# Dev image only: root sshd (port 2022, key or password) started by init -DDEV. NOS users log in through nos-sshd + PAM (docs/rootfs.md).
+Port 2022
+HostKey /var/lib/nos/devssh/ssh_host_ed25519_key
 PidFile none
 UsePAM no
 PermitRootLogin yes

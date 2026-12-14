@@ -34,11 +34,10 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
   - `cargo build --offline --locked --profile release-shared --workspace --exclude nos-nss --exclude nos-e2e --features <tools/ci/shared-features.txt> --bin <each of binaries>`, then `-p nos-pam`.
   - `RUSTFLAGS=-C target-feature=-crt-static -C prefer-dynamic`, `AWS_LC_SYS_STATIC=0` (cmake: libcrypto is its own `.so`, a Rust dylib exports no C symbols), `NOS_BUILD_REV=<git short hash of the source>`.
   - No source or vendor patching. Output in `out/nos/target/release-shared`.
-- Shared objects: `libnos_dylib.so` (the common libraries), `libstd-<hash>.so`, `libaws_lc_*_crypto.so` (under `build/`), plus musl. `nos-build disk --nos` copies the closure of every binary's `NEEDED` into `/lib` (stripped, `.rustc` metadata removed). Stable ABI does not exist: all come from the one build.
+  - `SOURCE_DATE_EPOCH` is the source commit's time (nos bakes it, `daemon/build.rs`).
+  - `--dev`: the manifest's `dev.cargo_features` and `dev.binaries` too, output in `out/nos/target-dyn-dev/release-shared` with its own `manifest.json`; prod builds never read it. A manifest that differs from the reviewed copy is a warning there, and the source's is used.
+- Shared objects: `libnos_dylib.so` (the common libraries), `libstd-<hash>.so`, `libaws_lc_*_crypto.so` (under `build/`), plus musl. `nos-build disk` and `container` copy the closure of every binary's `NEEDED` into `/lib` (stripped, `.rustc` metadata removed). Stable ABI does not exist: all come from the one build.
 - Which binaries, modes, capabilities and ids: `image/nos-manifest.json` (docs/rootfs.md).
-
-## Next
-- `nos` as the login program of the default image too (issue #16).
 
 ## Chain speed
 - Each version is built once and cached (`out/rust/work/chain/prefix-<v>`); the intermediate steps are a one-time cost.
@@ -49,4 +48,4 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
 
 ## Reproducibility
 - Compare NOS builds from a clean `out/nos/target`, after `strip -R .rustc` (packaging strips it).
-- **Not reproducible yet:** NOS's `daemon/build.rs` bakes the wall-clock time (`NOS_BUILD_UNIX`, used by `nos-ztpd`) and ignores `SOURCE_DATE_EPOCH`, so `nos-ztpd`, and with it the NOS disk image, differs from one NOS build to the next. It is the only artifact that differed between two clean builds of nos 81f3e3bd. The disk stage itself gives the same bytes for the same build. The fix belongs in NOS.
+- NOS's build time (`NOS_BUILD_UNIX`, used by `nos-ztpd`) comes from `SOURCE_DATE_EPOCH` since nos#2016: with an older NOS source two builds differ.
