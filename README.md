@@ -20,7 +20,7 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 | Init, OpenSSH, serial login | Done, booted and tested under QEMU/OVMF |
 | Prod container image from the same tree as the disk, checked under a documented run contract | Done (`nos-build container`, `container-test`; [docs/container.md](docs/container.md)) |
 | Dev image (disk and container): prod plus shell, root ssh, debugging and test tools for the NOS e2e suite | Done (`--dev`; [docs/rootfs.md](docs/rootfs.md)) |
-| `nos-build release vX.Y.Z`: build, test (e2e suite included), signed disk, container, checksums | Done ([docs/release.md](docs/release.md)); nothing is tagged or published. With nos 0707ad57 it stops at `e2e base`: the harness expects the lowercase `sshd -T` output of older OpenSSH (fix needed in NOS) |
+| `nos-build release vX.Y.Z`: build, test (e2e suite included), signed disk, container, checksums | Done ([docs/release.md](docs/release.md)); nothing is tagged or published. Proven end to end against nos 91c9767c |
 | Disk image: GPT, dm-verity read-only root, persistent data (mounted by the PARTUUID on the signed cmdline, only from the root's disk), no initramfs | Done ([docs/disk.md](docs/disk.md)) |
 | Per-binary signatures: IMA appraisal, `security.ima` on every executable and library, unsigned code refused (`EACCES`) | Done (`boot-test` checks it) |
 | Signed boot chain: GRUB enforces a per-creds key on the kernel and `cmdline.cfg` (which holds the root hash) | Done |
