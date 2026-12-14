@@ -3,6 +3,7 @@ mod boot;
 mod container;
 mod dev;
 mod release;
+mod registry;
 mod disk;
 mod sb;
 mod sign;
@@ -35,6 +36,9 @@ const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the r
   disk        --nos|--dev [--out D] [--creds C]  GPT disk image: signed ESP, dm-verity ext4 root, persistent ext4 data (needs boot, nos)
   container   [--dev] [--out D]                the same tree as a container image archive (docs/container.md; no keys, no creds; needs nos)
   container-test [--out D]                     load the prod archive and check it under the documented run contract (host docker)
+  publish     [--out D] [--dry-run]            owner only: upload the build image made from <out>'s tars as a GitHub release asset, write docker/buildenv.lock
+  pull        [--check]                        download the published build image (docker/buildenv.lock) and load it; --check: only that the lock is current
+  nos-src     [--ref R] [--branch B] [--dest D]  check out NOS from GitHub (R, else branch B if it has one, else its default) into the new dir D (../nos); prints the commit
   keygen      --release --creds C              make the release keys + RANDSTRUCT seed (refuses an existing dir; keep it offline); docs/disk.md
   boot-test   --nos|--dev [--out D] [--creds C]  QEMU/OVMF boot, login, persistence, tamper tests on the disk image (needs host qemu, OVMF, mtools, ...)
   release     vX.Y.Z --creds C [--src URL|DIR] [--out D]  build, test (NOS e2e suite included) and write <out>/release/vX.Y.Z; docs/release.md
@@ -127,6 +131,13 @@ fn dispatch(a: &[String]) -> Res<()> {
         "release" => release::release(a.get(1).ok_or(USAGE)?, opt(a, "--creds"), opt(a, "--src"), out),
         "kernel-smoke" => boot::smoke(),
         "rust-smoke" => rust::smoke(out),
+        "publish" => registry::publish(out, a.iter().any(|x| x == "--dry-run")),
+        "pull" => registry::pull(a.iter().any(|x| x == "--check")),
+        "nos-src" => {
+            let given = |k| opt(a, k).filter(|v| !v.is_empty()); // CI passes unset inputs as ""
+            println!("{}", nos::source(release::NOS_URL, given("--dest").unwrap_or("../nos"), given("--ref"), given("--branch"))?);
+            Ok(())
+        }
         "nos" => nos::build(out, opt(a, "--src").unwrap_or("../nos"), dev),
         "repro" => image::repro(base, suite),
         _ => Err(USAGE.into()),
@@ -147,7 +158,7 @@ fn main() {
         std::process::exit(2);
     }
     // Build commands log to <out>/nos-build-<cmd>.log and print one line per step; fetch/sbom-bump print directly.
-    if !matches!(a[0].as_str(), "fetch" | "sbom-bump") {
+    if !matches!(a[0].as_str(), "fetch" | "sbom-bump" | "nos-src") {
         let dir = opt(&a, "--out").unwrap_or("out");
         ui::init(verbose, &format!("{dir}/nos-build-{}.log", a[0]));
     }

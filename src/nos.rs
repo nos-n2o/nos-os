@@ -8,6 +8,41 @@
 use crate::{docker::Session, manifest, sbom::Res, ui};
 use std::{fs, os::unix::fs::MetadataExt, path::Path, process::Command};
 
+/// A branch, tag, commit or `refs/pull/N/head` that git cannot take for an option or a refspec.
+fn check_ref(r: &str) -> Res<&str> {
+    if r.starts_with('-') || r.starts_with('+') || r.contains("..") || r.chars().any(|c| c.is_whitespace() || c.is_control() || ":*?[\\^~".contains(c)) {
+        return Err(format!("{r:?} is not a git ref name").into());
+    }
+    Ok(r)
+}
+
+/// `nos-build nos-src`: check NOS out of `url` into the new dir `dest`: `rev` if given, else the branch named `branch` if the NOS
+/// repository has one, else its default branch. Returns the commit.
+pub fn source(url: &str, dest: &str, rev: Option<&str>, branch: Option<&str>) -> Res<String> {
+    let dest = Path::new(dest);
+    if dest.exists() {
+        return Err(format!("{} exists (nos-src only checks out into a new directory)", dest.display()).into());
+    }
+    let want = match (rev, branch) {
+        (Some(r), _) => check_ref(r)?.to_string(),
+        (None, Some(b)) => {
+            let head = format!("refs/heads/{}", check_ref(b)?);
+            let st = Command::new("git").args(["ls-remote", "--exit-code", url, &head]).stdout(std::process::Stdio::null()).status()?;
+            match st.code() {
+                Some(0) => head,
+                Some(2) => "HEAD".into(), // no such branch
+                _ => return Err(format!("git ls-remote {url} failed").into()),
+            }
+        }
+        (None, None) => "HEAD".into(),
+    };
+    fs::create_dir_all(dest)?;
+    git(dest, &["init", "-q"])?;
+    git(dest, &["fetch", "-q", "--depth", "1", url, &want])?;
+    git(dest, &["checkout", "-q", "--detach", "FETCH_HEAD"])?;
+    git(dest, &["rev-parse", "HEAD"])
+}
+
 /// The work dir `nos-build nos [--dev]` leaves its result in.
 pub fn work(out: &str, dev: bool) -> String {
     if dev { format!("{out}/nos/target-dyn-dev") } else { format!("{out}/nos") }
@@ -21,7 +56,7 @@ pub fn bin_dir(work: &str, dev: bool, profile: &str) -> String {
 fn git(src: &std::path::Path, args: &[&str]) -> Res<String> {
     let o = Command::new("git").arg("-C").arg(src).args(args).output()?;
     if !o.status.success() {
-        return Err(format!("git {} failed in the NOS source (the daemons report their revision and build time)", args[0]).into());
+        return Err(format!("git {} failed in the NOS source: {}", args[0], String::from_utf8_lossy(&o.stderr).trim()).into());
     }
     Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
@@ -93,4 +128,38 @@ pub fn build(out: &str, src: &str, dev: bool) -> Res<()> {
     ui::end();
     println!("nos: built {rev}, binaries in {}", bin_dir(&meta, dev, &m.build.profile));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ref_selection() {
+        let d = std::env::temp_dir().join(format!("nos-src-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let origin = d.join("origin");
+        fs::create_dir_all(&origin).unwrap();
+        let g = |args: &[&str]| git(&origin, &[&["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false"], args].concat()).unwrap();
+        g(&["init", "-q", "-b", "master"]);
+        g(&["commit", "-qm", "a", "--allow-empty"]);
+        let master = g(&["rev-parse", "HEAD"]);
+        g(&["checkout", "-q", "-b", "feature/x"]);
+        g(&["commit", "-qm", "b", "--allow-empty"]);
+        let feature = g(&["rev-parse", "HEAD"]);
+        g(&["checkout", "-q", "master"]);
+        let url = origin.to_string_lossy().into_owned();
+        let get = |n: &str, rev: Option<&str>, branch: Option<&str>| source(&url, &d.join(n).to_string_lossy(), rev, branch);
+        assert_eq!(get("1", None, Some("feature/x")).unwrap(), feature, "same-named branch");
+        assert_eq!(get("2", None, Some("no-such")).unwrap(), master, "default branch");
+        assert_eq!(get("3", None, None).unwrap(), master);
+        assert_eq!(get("4", Some(&master), Some("feature/x")).unwrap(), master, "an explicit ref wins");
+        assert_eq!(get("5", Some("feature/x"), None).unwrap(), feature);
+        assert!(get("1", None, None).is_err(), "never into an existing dir");
+        assert!(get("6", Some("no-such"), None).is_err(), "an explicit ref never falls back");
+        for bad in ["--upload-pack=x", "a:b", "a b", "+a", "a..b", "a*"] {
+            assert!(get("7", Some(bad), None).is_err() && get("7", None, Some(bad)).is_err(), "{bad}");
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
 }

@@ -10,7 +10,7 @@ use std::{
     time::Instant,
 };
 
-const NOS_URL: &str = "https://github.com/nos-n2o/nos";
+pub const NOS_URL: &str = "https://github.com/nos-n2o/nos";
 const TOOLS: &[&str] = &["docker", "git", "cargo", "qemu-system-x86_64", "sgdisk", "mcopy", "mtype", "mkfs.fat", "mke2fs", "mkpasswd", "ssh", "ssh-keygen", "ssh-keyscan", "curl", "gpg", "openssl", "sh"];
 
 /// `vMAJOR.MINOR.PATCH`, digits only.
@@ -91,7 +91,7 @@ impl Steps {
 }
 
 /// The last rustc of the SBOM chain: what the images' NOS is built with.
-fn sbom_rustc() -> Res<String> {
+pub fn sbom_rustc() -> Res<String> {
     let doc = sbom::load("sbom/rust.cdx.json")?;
     sbom::components(&doc)
         .iter()

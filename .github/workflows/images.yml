@@ -1,0 +1,48 @@
+# The dev container of nos-os with a given NOS, as artifact nos.tar.zst (image nos:local). NOS's CI calls it, pinned by commit (docs/ci.md).
+# No secrets, no cache. The dev image is NOT for production.
+name: images
+on:
+  workflow_call:
+    inputs:
+      nos_os_ref: {description: "nos-os commit to build from: the one the caller pins", type: string, required: true}
+      nos_ref: {description: "NOS branch, tag or commit; default: the branch with the same name, else NOS's default", type: string, default: ""}
+    outputs:
+      nos_os_sha: {value: "${{ jobs.dev-container.outputs.nos_os_sha }}"}
+      nos_sha: {value: "${{ jobs.dev-container.outputs.nos_sha }}"}
+  workflow_dispatch:
+    inputs:
+      nos_os_ref: {description: "nos-os ref (default: the one dispatched)", type: string, default: ""}
+      nos_ref: {description: "NOS branch, tag or commit (default: same-named branch, else NOS's default)", type: string, default: ""}
+permissions:
+  contents: read
+jobs:
+  dev-container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      nos_os_sha: ${{ steps.src.outputs.nos_os_sha }}
+      nos_sha: ${{ steps.src.outputs.nos_sha }}
+    defaults:
+      run: {shell: bash}
+    steps:
+      # a called workflow checks out the caller's repository unless told otherwise
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {repository: nos-n2o/nos-os, ref: "${{ inputs.nos_os_ref }}", persist-credentials: false}
+      - run: cargo build --release
+      - run: target/release/nos-build pull
+      - id: src
+        env:
+          NOS_REF: ${{ inputs.nos_ref }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          nos=$(target/release/nos-build nos-src --ref "$NOS_REF" --branch "$BRANCH" --dest "$RUNNER_TEMP/nos")
+          echo "nos_sha=$nos" >> "$GITHUB_OUTPUT"
+          echo "nos_os_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - run: target/release/nos-build nos --dev --src "$RUNNER_TEMP/nos"
+      - run: target/release/nos-build container --dev
+      - run: |
+          docker load -i out/container-dev/nos-container.tar
+          docker tag nos-os:dev nos:local
+          docker save nos:local | zstd -T0 -q -o nos.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: nos.tar.zst, path: nos.tar.zst, compression-level: 0, retention-days: 7, if-no-files-found: error}

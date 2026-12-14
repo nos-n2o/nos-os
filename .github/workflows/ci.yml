@@ -1,0 +1,83 @@
+# docs/ci.md. Pull requests run untrusted code: hosted runners, no secrets, read-only token, never pull_request_target.
+# CI never builds the toolchain, buildenv or Rust (it pulls them, docker/buildenv.lock) and never boots an image.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      nos_ref: {description: "NOS branch, tag or commit (default: same-named branch, else NOS's default)", type: string, default: ""}
+      publish_dev: {description: "Owner only: publish the dev container as a release asset (from main)", type: boolean, default: false}
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: cargo build --release
+      - run: cargo test
+      - run: target/release/nos-build pull --check
+
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    defaults:
+      run: {shell: bash}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      # upstream tarballs and the build image: each is checked against its pinned hash on every use
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cache
+          key: inputs-${{ hashFiles('sbom/*.cdx.json', 'docker/buildenv.lock') }}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mtools gdisk dosfstools
+      - run: cargo build --release
+      - run: target/release/nos-build pull
+      - env:
+          NOS_REF: ${{ inputs.nos_ref }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: target/release/nos-build nos-src --ref "$NOS_REF" --branch "$BRANCH" --dest "$RUNNER_TEMP/nos"
+      # keys made here are throwaway dev keys
+      - run: target/release/nos-build boot
+      - run: target/release/nos-build nos --src "$RUNNER_TEMP/nos"
+      - run: target/release/nos-build nos --dev --src "$RUNNER_TEMP/nos"
+      - run: target/release/nos-build disk --nos
+      - run: target/release/nos-build container
+      - run: target/release/nos-build container --dev
+      - if: always()
+        run: df -h . && du -sh cache out
+
+  # Publishing is the owner's decision: a manual run with publish_dev ticked, on main. It rebuilds without any cache (images.yml).
+  dev-image:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_dev && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/images.yml
+    with:
+      nos_os_ref: ${{ github.sha }}
+      nos_ref: ${{ inputs.nos_ref }}
+
+  # The only job with a write token: it runs no build, only uploads what dev-image made.
+  publish-dev:
+    needs: [test, dev-image]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: nos.tar.zst}
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOS_OS: ${{ needs.dev-image.outputs.nos_os_sha }}
+          NOS: ${{ needs.dev-image.outputs.nos_sha }}
+        run: |
+          tag="dev-${NOS_OS:0:12}-${NOS:0:12}"
+          gh release create "$tag" nos.tar.zst --repo "$GITHUB_REPOSITORY" --target "$NOS_OS" --prerelease --latest=false --title "$tag" \
+            --notes "DEV image (shell and debugging tools), NOT FOR PRODUCTION. nos-os $NOS_OS, NOS $NOS. Exact upstream sources and hashes: sbom/ at that nos-os commit."

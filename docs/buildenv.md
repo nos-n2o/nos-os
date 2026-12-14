@@ -17,6 +17,7 @@ Everything the Linux kernel's build needs on the host side, built from source wi
 - `nos-build kernel-smoke`: inside that image, offline, builds the kernel's host tools (`defconfig`, kconfig, objtool, sign-file). This is not a kernel build.
 
 ## Commands
+- Not working on the toolchain, buildenv or Rust: `nos-build pull` loads the published image ([ci.md](ci.md)); skip the rest.
 - `nos-build toolchain --out out/a`, then `buildenv`, `buildenv-b` and `image` (each with `--out out/a`), then `kernel-smoke`.
 - Dev loop: `nos-build buildenv --out out/a --only "perl elfutils"` rebuilds just those on top of the existing tarball.
 
