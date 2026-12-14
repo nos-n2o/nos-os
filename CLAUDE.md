@@ -35,11 +35,11 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 
 ## Agent tooling requirements
 
-Every agent (main session and subagents) MUST use `rtk` for shell commands (subagents don't inherit the global CLAUDE.md). If a `.codegraph/` index exists, use CodeGraph (`codegraph explore "<query>"`) before grep/find/Read; none exists yet, so plain search is fine.
+Every agent (main session and subagents) MUST use `rtk` for shell commands (subagents don't inherit the global CLAUDE.md). NEVER write to host `/tmp` (tmpfs = RAM on this Fedora host): build dirs, logs, locks and `TMPDIR` go under `${XDG_CACHE_HOME:-$HOME/.cache}/nos-os-*` and are deleted when done; `/tmp` inside containers is fine. If a `.codegraph/` index exists, use CodeGraph (`codegraph explore "<query>"`) before grep/find/Read; none exists yet, so plain search is fine.
 
 Tracked Claude tooling in `.claude/`:
 - `.claude/commands/issue.md` — the `/issue` workflow (GitHub repo `nos-n2o/nos-os`).
-- `.claude/agents/issue-planner.md`, `issue-implementer.md` — workflow agents.
+- `.claude/agents/issue-planner.md`, `plan-reviewer.md`, `issue-implementer.md` — workflow agents.
 - Machine-local files stay untracked: `.claude/settings.local.json`, `.claude/worktrees/`.
 
 ## Conventions
