@@ -53,7 +53,7 @@ jobs:
       - run: target/release/nos-build container
       - run: target/release/nos-build container --dev
       - if: always()
-        run: df -h . && du -sh cache out
+        run: df -h . ; du -sh cache out || true
 
   # Publishing is the owner's decision: a manual run with publish_dev ticked, on main. It rebuilds without any cache (images.yml).
   dev-image:
