@@ -40,6 +40,7 @@ Goal: a `rustc`/`cargo` in the build image only (never the runtime image) to bui
 - Which binaries, modes, capabilities and ids: `image/nos-manifest.json` (docs/rootfs.md).
 
 ## Chain speed
+- Most people need not run it: `nos-build pull` loads the published build image, Rust included ([ci.md](ci.md)). A change to `sbom/rust.cdx.json` or `src/rust.rs` needs the chain and a new `nos-build publish`.
 - Each version is built once and cached (`out/rust/work/chain/prefix-<v>`); the intermediate steps are a one-time cost.
 - The final musl step (~40 min) reruns when the last SBOM version or the toolchain tar hash changes (marker `out/rust/work/musl/built`, written after a successful install). It resumes in `out/rust/work/musl-src-<v>`; delete that directory to force a clean build.
 - New compiler version: add its `rustc` entry to `sbom/rust.cdx.json` with the next `nos-os:order`, then `nos-build rust` and `nos-build image`. The former last version becomes one more glibc step.

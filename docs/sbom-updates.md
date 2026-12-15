@@ -19,3 +19,5 @@ Renovate watches upstream releases for every component in `sbom/*.cdx.json` and 
 
 ## Add or change a component
 - Add the SBOM entry plus its `nos-os:datasource`/`nos-os:package` (or `nos-os:frozen`).
+
+- Optional `nos-os:mirror` / `nos-os:sig-mirror`: fallback URLs for the tarball and its signature, tried only when the primary download fails (busybox: GitHub runners cannot reach busybox.net, so Debian's `.orig` tarball and `.asc` are used). The SHA-256 and the signature check against the pinned key are unchanged. `sbom-bump` rewrites them with the version.

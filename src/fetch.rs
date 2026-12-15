@@ -3,10 +3,18 @@ use std::{fs, path::Path, process::Command};
 
 /// Download with the host's curl (no TLS stack in the driver); refuse any file whose SHA-256 differs.
 pub(crate) fn download(url: &str, to: &Path) -> Res<()> {
+    download_or(url, None, to)
+}
+
+/// `download`, then `mirror` if the primary fails (GitHub runners cannot reach busybox.net); the SHA-256 and signature checks still apply.
+pub(crate) fn download_or(url: &str, mirror: Option<&str>, to: &Path) -> Res<()> {
     let part = to.with_extension("part");
     let ok = Command::new("curl").args(["-fsSL", "--retry", "3", "-o"]).arg(&part).arg(url).stdout(crate::ui::out()).stderr(crate::ui::err()).status()?.success();
     if !ok {
         let _ = fs::remove_file(&part);
+        if let Some(m) = mirror {
+            return download(m, to);
+        }
         return Err(format!("download failed: {url}").into());
     }
     fs::rename(part, to)?;
@@ -19,7 +27,7 @@ pub fn fetch(sbom_path: &str, dir: &str) -> Res<()> {
         let (url, want) = (sbom::url(c).ok_or("component without URL")?, sbom::sha(c).ok_or("component without SHA-256")?);
         let f = Path::new(dir).join(url.rsplit('/').next().unwrap());
         if !f.exists() {
-            download(url, &f)?;
+            download_or(url, crate::verify::prop(c, "nos-os:mirror"), &f)?;
         }
         if sbom::sha256_file(&f)? != want {
             let _ = fs::remove_file(&f);
@@ -52,7 +60,7 @@ pub fn bump(name: &str, new: &str) -> Res<()> {
         for h in c["hashes"].as_array_mut().unwrap().iter_mut().filter(|h| h["alg"] == "SHA-256") {
             h["content"] = sum.clone().into();
         }
-        for p in c["properties"].as_array_mut().into_iter().flatten().filter(|p| ["nos-os:sig", "nos-os:sums"].contains(&p["name"].as_str().unwrap_or(""))) {
+        for p in c["properties"].as_array_mut().into_iter().flatten().filter(|p| ["nos-os:sig", "nos-os:sums", "nos-os:mirror", "nos-os:sig-mirror"].contains(&p["name"].as_str().unwrap_or(""))) {
             p["value"] = p["value"].as_str().unwrap().replace(&old, new).into();
         }
         // the new release must verify against the pinned key before the SBOM is touched (a new signer needs its key added to sbom/keys by hand)

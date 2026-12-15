@@ -30,6 +30,7 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 | NOS daemons and `nos` shell on the image (musl, shared objects) | Done: generated from NOS's `packaging/manifest.json` (reviewed copy `image/nos-manifest.json`): every daemon, file capabilities, role uids, directories, sysctls, kernel symbols, `/etc/machine-id`; no source patching; [docs/rootfs.md](docs/rootfs.md) |
 | Anti-rollback: `nos.epoch=` on the signed cmdline vs `/var/lib/nos/epoch`; lower or missing epoch powers off; file-based, TPM later; [docs/init.md](docs/init.md) | Done (`boot-test` checks it); `image/epoch` bumped by hand, `--release` records it |
 | Release builds | Done: `nos-build keygen --release --creds <dir>`, then `kernel\|grub\|boot\|disk --release --creds <dir>` (+ `--nos`): release keys only (`KIND` marker), never created by a build, no dev entry in the tree; [docs/disk.md](docs/disk.md) |
+| CI (tests, images against NOS, published build image instead of hours of compiling, reusable dev-image workflow for NOS) | Done ([docs/ci.md](docs/ci.md)); publishing is the owner's, by hand |
 | Upstream signature checks | Done: 44 of 50 SBOM components verified against pinned keys (`sbom/keys/`), 6 unsigned upstream and listed (`nos-build verify-sbom`) |
 
 ## How it fits together
@@ -58,6 +59,7 @@ Host needs: `docker`, `cargo` (builds the one binary, `nos-build`), `curl`, `zst
 cargo build --release                      # the one binary; it drives the whole workflow (no Makefile, no scripts)
 alias nos-build=target/release/nos-build   # or: cargo run --release -- <command>
 
+nos-build pull                             # load the published build image instead of building it (docs/ci.md)
 nos-build all                              # toolchain to kernel + GRUB, ~1-2 h of compiling -> out/boot/ (+ SHA256SUMS)
 nos-build rust                             # mrustc -> rustc 1.90 -> ... -> 1.100.1 (musl host), ~5 h; out/rust.tar.zst, then `nos-build image`
 nos-build nos [--dev] [--src ../nos]       # build the NOS workspace offline with that Rust, as its packaging/manifest.json says
@@ -124,7 +126,7 @@ kernel/      config fragments and the forbidden-option list
 boot/        GRUB config embedded in grubx64.efi
 init/        PID 1
 image/       files that go into the rootfs (passwd, ...; image/dev/ for the dev image only) and credential inputs
-docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs, disk, container, release
+docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs, disk, container, release, ci
 .claude/     issue-driven agent workflow (/issue); see CLAUDE.md
 ```
 
@@ -134,9 +136,10 @@ docs/        one page per layer: toolchain, buildenv, kernel, boot, init, rootfs
 - Installer for the disk image and Secure Boot key enrollment on real hardware (sb.crt as db; today manual).
 - Real NIC drivers per target hardware.
 - Pin the trixie base image by digest if `nos-build repro` becomes CI.
+- First nos release: publish the prod images (until then users build them, [docs/ci.md](docs/ci.md)).
 
 ## Documentation
 
-[toolchain](docs/toolchain.md) · [buildenv](docs/buildenv.md) · [kernel](docs/kernel.md) · [SBOM updates](docs/sbom-updates.md) · [boot](docs/boot.md) · [init](docs/init.md) · [rootfs and ssh](docs/rootfs.md) · [disk](docs/disk.md) · [container](docs/container.md) · [release](docs/release.md) · [rust](docs/rust.md)
+[toolchain](docs/toolchain.md) · [buildenv](docs/buildenv.md) · [kernel](docs/kernel.md) · [SBOM updates](docs/sbom-updates.md) · [boot](docs/boot.md) · [init](docs/init.md) · [rootfs and ssh](docs/rootfs.md) · [disk](docs/disk.md) · [container](docs/container.md) · [release](docs/release.md) · [rust](docs/rust.md) · [CI](docs/ci.md)
 
 Work is issue-driven: the `/issue` Claude Code command plans and implements labelled GitHub issues (`.claude/`).

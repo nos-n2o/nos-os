@@ -30,6 +30,7 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 - Also done: release builds (`nos-build keygen --release`, `--release` on kernel/grub/boot/disk): `KIND` marker in `<creds>/local/sign/` keeps release and dev keys apart, release builds never create keys, `boot::stage()` refuses a non-NOS tree (docs/disk.md).
 - Also done: upstream signature checks (issue #1; six components are unsigned upstream and listed).
 - Also done: anti-rollback epoch (`nos.epoch=` on the signed cmdline vs `/var/lib/nos/epoch`, from the committed `image/epoch`, bumped by hand; `--release` records it in `<creds>/local/epoch`; TPM counter later).
+- CI (`.github/workflows/ci.yml`, `images.yml`; docs/ci.md): never builds toolchain/buildenv/Rust, no secrets, no boot test. It pulls the image named in `docker/buildenv.lock`; after a change to a build-image input (list in `src/registry.rs`) the owner runs `nos-build publish` (never an agent without approval).
 - Not done: installer.
 - `README.md` is the human-readable overview and must be updated whenever a layer, command, hash or decision changes; `docs/*.md` has one page per layer.
 

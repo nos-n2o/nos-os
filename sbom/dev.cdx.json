@@ -46,6 +46,14 @@
           "value": "https://busybox.net/downloads/busybox-1.38.0.tar.bz2.sig"
         },
         {
+          "name": "nos-os:mirror",
+          "value": "https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.38.0.orig.tar.bz2"
+        },
+        {
+          "name": "nos-os:sig-mirror",
+          "value": "https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.38.0.orig.tar.bz2.asc"
+        },
+        {
           "name": "nos-os:sig-key",
           "value": "C9E9416F76E610DBD09D040F47B70C55ACC9965B"
         }
