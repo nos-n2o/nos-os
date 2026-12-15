@@ -672,6 +672,8 @@ fn nos_boots(t: &mut T, m: &Manifest) -> Res<()> {
         return Err(t.fail("nos-sshd / nos-restd did not start listening"));
     }
     pass("nos-sshd and nos-restd listen in the VRF");
+    // nos-sshd puts its host key in the running config only once it starts, which can be after the `save` of nos_config: save again
+    t.serial_drive(&[("save".into(), 3000)])?;
     let want = expected_procs(m, !0)?;
     if t.report {
         if !t.waitfor(|l| snapshot_ok(l, &want).is_ok(), 90) {

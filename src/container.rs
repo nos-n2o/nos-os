@@ -483,6 +483,8 @@ pub fn test(out: &str, work: &str) -> Res<()> {
     }
     pass("ssh login as admin works, a wrong password is refused");
 
+    // nos-sshd puts its host key in the running config only once it starts, which can be after the `save` of nos_config: save again
+    lab.nos(&[("admin".into(), 800), ("admin".into(), 3000), ("save".into(), 3000)])?;
     let (key, id) = (lab.host_key(addr)?, lab.machine_id()?);
     let seen = lab.logs().matches("ssh listening").count();
     docker(&["restart", &n])?;
