@@ -95,6 +95,14 @@
           "value": "https://mirrors.edge.kernel.org/pub/linux/utils/net/iproute2/sha256sums.asc"
         },
         {
+          "name": "nos-os:mirror",
+          "value": "https://cdn.kernel.org/pub/linux/utils/net/iproute2/iproute2-7.3.0.tar.xz"
+        },
+        {
+          "name": "nos-os:sig-mirror",
+          "value": "https://cdn.kernel.org/pub/linux/utils/net/iproute2/sha256sums.asc"
+        },
+        {
           "name": "nos-os:sig-key",
           "value": "B8868C80BA62A1FFFAF5FDA9632D3A06589DA6B1"
         }
