@@ -85,10 +85,11 @@ jobs:
       nos_os_ref: ${{ github.sha }}
       nos_ref: ${{ needs.check.outputs.nos_commit }}
 
+  # harness and e2e: ubuntu-26.04, what NOS's own e2e runs on (24.04 has no libyang3-tools).
   # The e2e jobs run only the NOS tag's own files and the dev image; the harness reads files of its checkout, at the same path in both.
   harness:
     needs: check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     outputs:
       groups: ${{ steps.g.outputs.groups }}
@@ -107,7 +108,7 @@ jobs:
   e2e:
     needs: [check, dev, harness]
     name: e2e (${{ matrix.group }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
