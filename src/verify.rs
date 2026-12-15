@@ -7,7 +7,7 @@ use crate::sbom::{self, Res};
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
-fn prop<'a>(c: &'a Value, k: &str) -> Option<&'a str> {
+pub(crate) fn prop<'a>(c: &'a Value, k: &str) -> Option<&'a str> {
     c["properties"].as_array()?.iter().find(|p| p["name"] == k)?["value"].as_str()
 }
 
@@ -28,7 +28,8 @@ pub fn check(c: &Value, file: &Path) -> Res<String> {
     let list = format!("{}.sums", file.display());
     for (u, to) in [(Some(url), &sig), (list_url, &list)] {
         if let Some(u) = u.filter(|_| !Path::new(to).exists()) {
-            crate::fetch::download(u, Path::new(to))?;
+            let mirror = if to == &sig { prop(c, "nos-os:sig-mirror") } else { None };
+            crate::fetch::download_or(u, mirror, Path::new(to))?;
         }
     }
     let home = std::env::temp_dir().join(format!("nos-gpg-{}", std::process::id()));
