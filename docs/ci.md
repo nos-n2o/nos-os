@@ -1,6 +1,6 @@
 # CI and the published images
 
-CI never builds the toolchain, the buildenv or Rust (hours, more than a hosted runner has): it loads the published `nos-os-buildenv`. It never boots an image. It has no secrets.
+CI never builds the toolchain, the buildenv or Rust (hours, more than a hosted runner has): it loads the published `nos-os-buildenv`. The `ci` and `images` workflows never boot an image and have no secrets; only `release` does both ([release.md](release.md)).
 
 ## Get the build image instead of building it
 - `cargo build --release && target/release/nos-build pull`: downloads the release asset named in `docker/buildenv.lock`, checks its SHA-256, `docker load`s `nos-os-buildenv`.
@@ -25,10 +25,12 @@ CI never builds the toolchain, the buildenv or Rust (hours, more than a hosted r
 | `ci` / `images` | same | `pull`, `nos-src`, `boot` (throwaway keys), `nos`, `nos --dev`, `disk --nos`, `container`, `container --dev` |
 | `ci` / `dev-image` + `publish-dev` | manual, `publish_dev` ticked, on `main` | dev container built without cache (`images`), uploaded as prerelease `dev-<nos-os sha>-<nos sha>` |
 | `images` | called by another workflow, or manual | dev container, artifact `nos.tar.zst` (kept 7 days) |
+| `release` | push of a `v*` tag; dry run on a PR touching the release path | tests, boots, signs, draft release ([release.md](release.md)) |
 
 - A NOS whose `packaging/manifest.json` differs from `image/nos-manifest.json` fails the prod steps; `--dev` only warns.
 - Hashes of kernel, GRUB and disk differ from run to run (new keys and RANDSTRUCT seed each time).
-- Only `publish-dev` has a write token, and it builds nothing. Whoever can dispatch workflows (write access) can start it.
+- In `ci`, only `publish-dev` has a write token, and it builds nothing. Whoever can dispatch workflows (write access) can start it.
+- In `release`, only `sign` has a write token and the keys (protected environment, owner approval).
 - The dev image has a shell and debugging tools: **not for production**. No disk images are published (a dev disk embeds login keys).
 
 ## Which NOS is built

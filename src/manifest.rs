@@ -7,7 +7,7 @@ use std::{fs, path::Path};
 
 /// The committed, reviewed copy, and the PAM stack we ship (paths from the repo root).
 pub const REVIEWED: &str = "image/nos-manifest.json";
-const PAM: &str = "image/etc/pam.d/nos-sshd";
+pub const PAM: &str = "image/etc/pam.d/nos-sshd";
 
 #[derive(Debug, Clone)]
 pub struct Binary {
@@ -340,7 +340,7 @@ fn pam_lines(t: &str) -> Vec<String> {
 
 /// The source's manifest and PAM stack against the reviewed ones; returns the manifest to build the image from.
 /// `dev` (never a release): differences are warnings and the **source's** manifest is used.
-fn compare(src: &str, reviewed: &str, src_pam: &str, our_pam: &str, dev: bool) -> Res<Manifest> {
+pub fn compare(src: &str, reviewed: &str, src_pam: &str, our_pam: &str, dev: bool) -> Res<Manifest> {
     let mut bad = vec![];
     if src != reviewed {
         bad.push(format!("the NOS source's packaging/manifest.json differs from {REVIEWED}: review the diff, then copy it"));

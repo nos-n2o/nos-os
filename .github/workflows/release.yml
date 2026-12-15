@@ -1,0 +1,234 @@
+# The release of a v* tag (docs/release.md): test everything without keys, then sign in the protected environment `release` (owner
+# approval) and create a DRAFT release. A PR that touches the release path does a dry run: throwaway keys, no environment, no secret,
+# no release. No actions/cache here: nothing another run wrote goes into a release.
+name: release
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: [.github/workflows/release.yml, src/release.rs, src/bootest.rs]
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run: {shell: bash}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      nos_commit: ${{ steps.v.outputs.nos_commit }}
+    steps:
+      # every v* tag: the epoch check reads the earlier ones
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - run: cargo build --release
+      - id: v
+        run: |
+          # a PR has no tag: it tries NOS's default branch as v0.0.0
+          if [ "$GITHUB_EVENT_NAME" = push ]; then version=$GITHUB_REF_NAME ref=refs/tags/$GITHUB_REF_NAME
+          else version=v0.0.0 ref=HEAD; fi
+          nos_commit=$(target/release/nos-build nos-src --ref "$ref" --dest "$RUNNER_TEMP/nos")
+          target/release/nos-build release "$version" --check "$RUNNER_TEMP/nos"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "nos_commit=$nos_commit" >> "$GITHUB_OUTPUT"
+      # fail now, not after two hours of tests (docs/release.md: the owner commits these once)
+      - if: github.event_name == 'push'
+        run: ls image/release/pub.gpg image/release/sb.crt image/release/ima.pem
+
+  prod:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: KVM and host tools
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends mtools gdisk dosfstools qemu-system-x86 ovmf whois
+          # container-test's VRF: in linux-modules-extra on the hosted runners
+          sudo modprobe vrf || { sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe vrf; }
+          ls -l /dev/kvm && df -h /
+      - run: cargo build --release
+      - run: target/release/nos-build pull
+      - env:
+          NOS_COMMIT: ${{ needs.check.outputs.nos_commit }}
+        run: target/release/nos-build nos-src --ref "$NOS_COMMIT" --dest "$RUNNER_TEMP/nos"
+      - run: target/release/nos-build nos --src "$RUNNER_TEMP/nos"
+      # keys made here are throwaway dev keys
+      - run: target/release/nos-build boot
+      - run: target/release/nos-build boot-test --nos
+      - run: target/release/nos-build container --release
+      - run: target/release/nos-build container-test
+      # what `release --tested` reads: the NOS work dir (without cargo's intermediates) and the container archive that was tested
+      - id: pack
+        run: |
+          profile=$(jq -r .build.musl.profile image/nos-manifest.json)
+          tar -C out --zstd -cf "$RUNNER_TEMP/prod.tar.zst" --exclude=deps --exclude=.fingerprint --exclude=incremental \
+            nos/manifest.json nos/nos-sshd.pam "nos/target/$profile" container/nos-container.tar
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/prod.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          ls -l "$RUNNER_TEMP/prod.tar.zst"; df -h /
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: release-prod, path: "${{ runner.temp }}/prod.tar.zst", compression-level: 0, retention-days: 30, if-no-files-found: error, overwrite: true}
+
+  dev:
+    needs: check
+    uses: ./.github/workflows/images.yml
+    with:
+      nos_os_ref: ${{ github.sha }}
+      nos_ref: ${{ needs.check.outputs.nos_commit }}
+
+  # The e2e jobs run only the NOS tag's own files and the dev image; the harness reads files of its checkout, at the same path in both.
+  harness:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      groups: ${{ steps.g.outputs.groups }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {repository: nos-n2o/nos, ref: "${{ needs.check.outputs.nos_commit }}", persist-credentials: false}
+      - run: cargo build --release --locked -p nos-e2e
+      - id: g
+        run: |
+          groups=$(target/release/nos-e2e groups | jq -Rcn '[inputs | select(. != "")] | if length == 0 then error("no e2e group") else . end')
+          echo "groups=$groups" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: e2e-harness, path: target/release/nos-e2e, retention-days: 7, if-no-files-found: error, overwrite: true}
+
+  # A flaky group: "Re-run failed jobs" (release.json records the attempt).
+  e2e:
+    needs: [check, dev, harness]
+    name: e2e (${{ matrix.group }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.harness.outputs.groups) }}
+    env:
+      NOS_E2E_IMAGE: nos:local
+      VERIFY_E2E_KEEP: "1" # keep the containers of a failure for the logs step
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {repository: nos-n2o/nos, ref: "${{ needs.check.outputs.nos_commit }}", persist-credentials: false}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: nos.tar.zst, path: "${{ runner.temp }}"}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: e2e-harness, path: "${{ runner.temp }}"}
+      - run: |
+          docker load -i "$RUNNER_TEMP/nos.tar.zst"
+          rm "$RUNNER_TEMP/nos.tar.zst"
+          chmod +x "$RUNNER_TEMP/nos-e2e"
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libyang3-tools
+      - run: IMAGE=$NOS_E2E_IMAGE tools/ci/e2e-preflight.sh
+      - env:
+          GROUP: ${{ matrix.group }}
+        run: '"$RUNNER_TEMP/nos-e2e" "$GROUP"'
+      - if: failure() || cancelled()
+        run: |
+          docker ps -a
+          docker logs router-a 2>&1 | tail -200 || true
+
+  # The only job with the release keys and a write token. No NOS code runs here (the NOS binaries only boot inside the smoke test's VM),
+  # and no third-party action beyond checkout and download-artifact. A PR gets no environment (the empty name) and no secret.
+  sign:
+    needs: [check, prod, dev, harness, e2e]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: ${{ github.event_name == 'push' && 'release' || '' }}
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      NOS_COMMIT: ${{ needs.check.outputs.nos_commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: KVM and host tools
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends mtools gdisk dosfstools qemu-system-x86 ovmf whois
+      - run: cargo build --release
+      - run: target/release/nos-build pull
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: release-prod, path: "${{ runner.temp }}"}
+      - name: What was tested
+        env:
+          SHA256: ${{ needs.prod.outputs.sha256 }}
+        run: |
+          echo "$SHA256  $RUNNER_TEMP/prod.tar.zst" | sha256sum -c
+          mkdir "$RUNNER_TEMP/tested"
+          tar -C "$RUNNER_TEMP/tested" --zstd -xf "$RUNNER_TEMP/prod.tar.zst"
+          rm "$RUNNER_TEMP/prod.tar.zst"
+      # The dry run's stand-ins for the owner's steps: release keys packed as the secret is (docs/release.md), their public keys
+      # committed, and local tags in both repositories. Nothing of it leaves the runner.
+      - name: Dry run setup
+        if: github.event_name == 'pull_request'
+        run: |
+          keys=$RUNNER_TEMP/keys
+          target/release/nos-build keygen --release --creds "$keys"
+          gpgconf --homedir "$keys/local/sign" --kill all
+          tar -C "$keys" --zstd -c --exclude=local/sign/pub --exclude=local/sign/openpgp-revocs.d --exclude='S.*' --exclude='*.lock' --exclude='.#*' \
+            local/sign local/randstruct.seed | base64 -w0 > "$RUNNER_TEMP/keys.b64"
+          echo "secret size: $(wc -c < "$RUNNER_TEMP/keys.b64") bytes (limit 49152)"
+          mkdir -p image/release
+          cp "$keys/local/sign/pub.gpg" "$keys/local/sign/sb/sb.crt" "$keys/local/sign/ima.pem" image/release/
+          rm -rf "$keys"
+          git add image/release
+          git -c user.name=dry-run -c user.email=dry-run@invalid commit -qm "dry run: throwaway public keys"
+          git tag "$VERSION"
+          target/release/nos-build nos-src --ref "$NOS_COMMIT" --dest "$RUNNER_TEMP/nos"
+          git -C "$RUNNER_TEMP/nos" tag "$VERSION"
+      - name: Tested record
+        env:
+          E2E_GROUPS: ${{ needs.harness.outputs.groups }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          jq -n --arg os "$(git rev-parse HEAD)" --arg nos "$NOS_COMMIT" --arg url "$RUN_URL" --arg attempt "$GITHUB_RUN_ATTEMPT" --argjson groups "$E2E_GROUPS" \
+            '{nos_os_commit: $os, nos_commit: $nos, run: {url: $url, attempt: $attempt},
+              steps: [("prod: nos, boot-test --nos, container --release, container-test", "dev container", ($groups[] | "e2e " + .)) | {step: ., result: "ok"}]}' \
+            > "$RUNNER_TEMP/tested/tested.json"
+      - name: Release keys
+        env:
+          NOS_RELEASE_KEYS: ${{ github.event_name == 'push' && secrets.NOS_RELEASE_KEYS || '' }}
+        run: |
+          umask 077
+          mkdir "$RUNNER_TEMP/creds"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then printf %s "$NOS_RELEASE_KEYS"; else cat "$RUNNER_TEMP/keys.b64"; fi \
+            | base64 -d | tar --zstd -x -C "$RUNNER_TEMP/creds"
+      - name: Sign
+        run: |
+          src=()
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then src=(--src "$RUNNER_TEMP/nos"); fi
+          target/release/nos-build release "$VERSION" --creds "$RUNNER_TEMP/creds" --tested "$RUNNER_TEMP/tested" "${src[@]}"
+      - name: Delete the release keys
+        if: always()
+        run: |
+          gpgconf --homedir "$RUNNER_TEMP/creds/local/sign" --kill all || true
+          rm -rf "$RUNNER_TEMP/creds" "$RUNNER_TEMP/keys" "$RUNNER_TEMP/keys.b64"
+      - run: |
+          cd "out/release/$VERSION"
+          gpgv --keyring ./pub.gpg SHA256SUMS.sig SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat release.json; ls -l; df -h /
+      # a draft is seen by people with write access only; the owner checks and publishes it
+      - name: Draft release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "a release $VERSION exists already: a release is never overwritten" >&2; exit 1
+          fi
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "nos-os $VERSION" \
+            --notes "nos-os $GITHUB_SHA, NOS $NOS_COMMIT. Verify: gpg --import pub.gpg; gpg --verify SHA256SUMS.sig SHA256SUMS && sha256sum -c SHA256SUMS" \
+            "out/release/$VERSION"/*
