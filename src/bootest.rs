@@ -13,8 +13,8 @@ use std::{
     time::Duration,
 };
 
-const OVMF: &str = "/usr/share/edk2/ovmf/OVMF_CODE.secboot.fd"; // Secure Boot capable build; the keys are enrolled per boot
-const VARS: &str = "/usr/share/edk2/ovmf/OVMF_VARS.fd";
+/// Secure Boot capable firmware and its variable store (the keys are enrolled per boot): Fedora's, then Debian/Ubuntu's (CI).
+const OVMF: [(&str, &str); 2] = [("/usr/share/edk2/ovmf/OVMF_CODE.secboot.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd"), ("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd")];
 type E = Box<dyn std::error::Error>;
 
 struct T {
@@ -164,10 +164,11 @@ impl T {
                 run(Command::new("mcopy").args(["-o", "-i", &off, &p("cmdline.cfg.sig"), "::/cmdline.cfg.sig"]))?;
             }
         }
-        crate::sb::enroll(&crate::sb::keys(&crate::sign::keys(&self.keys, self.pristine)?, self.pristine)?, Path::new(VARS), &d.join("vars.fd"))?;
+        let (ovmf, vars) = OVMF.into_iter().find(|(c, v)| Path::new(c).exists() && Path::new(v).exists()).ok_or("no Secure Boot OVMF firmware (Fedora edk2-ovmf, Debian/Ubuntu ovmf)")?;
+        crate::sb::enroll(&crate::sb::keys(&crate::sign::keys(&self.keys, self.pristine)?, self.pristine)?, Path::new(vars), &d.join("vars.fd"))?;
         let q = Command::new("qemu-system-x86_64")
             .args(["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on", "-enable-kvm", "-cpu", "host", "-m", "1024", "-display", "none", "-no-reboot"])
-            .args(["-drive", &format!("if=pflash,format=raw,readonly=on,file={OVMF}"), "-drive", &format!("if=pflash,format=raw,file={}", p("vars.fd"))])
+            .args(["-drive", &format!("if=pflash,format=raw,readonly=on,file={ovmf}"), "-drive", &format!("if=pflash,format=raw,file={}", p("vars.fd"))])
             .args(["-drive", &format!("if=none,id=d0,format=raw,file={disk}"), "-device", "virtio-blk-pci,drive=d0"])
             .args(self.hostile.iter().flat_map(|h| ["-drive".to_string(), format!("if=none,id=d1,format=raw,file={}", h.display()), "-device".into(), "virtio-blk-pci,drive=d1".into()]))
             .args(["-netdev", &format!("user,id=n0,hostfwd=tcp:127.0.0.1:{}-:{}", self.port, self.ssh_port), "-device", "virtio-net-pci,netdev=n0", "-device", "virtio-rng-pci"])
@@ -671,6 +672,8 @@ fn nos_boots(t: &mut T, m: &Manifest) -> Res<()> {
         return Err(t.fail("nos-sshd / nos-restd did not start listening"));
     }
     pass("nos-sshd and nos-restd listen in the VRF");
+    // nos-sshd puts its host key in the running config only once it starts, which can be after the `save` of nos_config: save again
+    t.serial_drive(&[("save".into(), 3000)])?;
     let want = expected_procs(m, !0)?;
     if t.report {
         if !t.waitfor(|l| snapshot_ok(l, &want).is_ok(), 90) {

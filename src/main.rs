@@ -42,6 +42,7 @@ const USAGE: &str = "usage: nos-build <command> [options] [-v]   (run from the r
   keygen      --release --creds C              make the release keys + RANDSTRUCT seed (refuses an existing dir; keep it offline); docs/disk.md
   boot-test   --nos|--dev [--out D] [--creds C]  QEMU/OVMF boot, login, persistence, tamper tests on the disk image (needs host qemu, OVMF, mtools, ...)
   release     vX.Y.Z --creds C [--src URL|DIR] [--out D]  build, test (NOS e2e suite included) and write <out>/release/vX.Y.Z; docs/release.md
+              --tested DIR: only sign what CI's jobs built and tested there; vX.Y.Z --check NOSDIR: refuse early, build nothing
   rust        [--out D] [--upto V]              Rust compiler chain (in progress: mrustc -> rustc 1.90.0); docs/rust.md
   nos         [--dev] [--out D] [--src ../nos]   build NOS offline with the image's Rust, as its packaging/manifest.json says (vendored on the host)
   rust-smoke  [--out D]                        offline aws-lc-rs crate build with the image's rustc (vendored on the host)
@@ -128,7 +129,10 @@ fn dispatch(a: &[String]) -> Res<()> {
         "container" => container::build(out, &nos::work(out, dev), release, dev),
         "container-test" => container::test(out, &nos::work(out, false)),
         "boot-test" => bootest::run_test(&boot_dir, &nos::work(out, dev), creds, dev),
-        "release" => release::release(a.get(1).ok_or(USAGE)?, opt(a, "--creds"), opt(a, "--src"), out),
+        "release" => match opt(a, "--check") {
+            Some(nos_src) => release::check(a.get(1).ok_or(USAGE)?, nos_src),
+            None => release::release(a.get(1).ok_or(USAGE)?, opt(a, "--creds"), opt(a, "--src"), out, opt(a, "--tested")),
+        },
         "kernel-smoke" => boot::smoke(),
         "rust-smoke" => rust::smoke(out),
         "publish" => registry::publish(out, a.iter().any(|x| x == "--dry-run")),

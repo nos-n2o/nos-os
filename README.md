@@ -21,6 +21,7 @@ Everything is built from pinned upstream sources listed in SBOMs, inside Docker,
 | Prod container image from the same tree as the disk, checked under a documented run contract | Done (`nos-build container`, `container-test`; [docs/container.md](docs/container.md)) |
 | Dev image (disk and container): prod plus shell, root ssh, debugging and test tools for the NOS e2e suite | Done (`--dev`; [docs/rootfs.md](docs/rootfs.md)) |
 | `nos-build release vX.Y.Z`: build, test (e2e suite included), signed disk, container, checksums | Done ([docs/release.md](docs/release.md)); nothing is tagged or published. Proven end to end against nos 91c9767c |
+| Release by GitHub Actions on a `v*` tag: tests without keys, signing in the protected environment `release`, draft release ([docs/release.md](docs/release.md)) | Workflow written, dry run on PRs; the owner's environment, rulesets, keys and tags are not set up |
 | Disk image: GPT, dm-verity read-only root, persistent data (mounted by the PARTUUID on the signed cmdline, only from the root's disk), no initramfs | Done ([docs/disk.md](docs/disk.md)) |
 | Per-binary signatures: IMA appraisal, `security.ima` on every executable and library, unsigned code refused (`EACCES`) | Done (`boot-test` checks it) |
 | Signed boot chain: GRUB enforces a per-creds key on the kernel and `cmdline.cfg` (which holds the root hash) | Done |
@@ -67,7 +68,7 @@ nos-build disk --nos|--dev                 # GPT disk: ESP + dm-verity ext4 root
 nos-build boot-test --nos|--dev            # boots it in QEMU: prod through `nos`, dev through its root shell
 nos-build container [--dev]                # the same tree as a container image (docs/container.md)
 nos-build container-test                   # runs the prod container under its documented contract
-nos-build release vX.Y.Z --creds <keys>    # build, test and write out/release/vX.Y.Z (docs/release.md), 4-5 h
+nos-build release vX.Y.Z --creds <keys>    # build, test and write out/release/vX.Y.Z (docs/release.md), 4-5 h; CI does it on a v* tag
 nos-build rust-smoke                       # offline build of an aws-lc-rs crate with that rustc
 nos-build kernel-smoke                     # kernel host tools build inside the shipped image
 nos-build repro                            # toolchain built twice (bookworm, trixie builders): hashes must match

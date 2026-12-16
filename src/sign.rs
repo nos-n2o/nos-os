@@ -23,11 +23,14 @@ pub fn require_kind(home: &Path, release: bool) -> Res<()> {
     }
 }
 
-/// `--release` needs an explicit creds dir that is not the default `image/` (which holds the dev keys and bring-up credentials).
+/// `--release` needs an explicit creds dir outside the repo: the repo is mounted into build containers (/src), and its default
+/// `image/` holds the dev keys and bring-up credentials.
 pub fn release_creds(creds: Option<&str>) -> Res<()> {
     let c = creds.ok_or("--release needs an explicit --creds <dir>")?;
-    if fs::canonicalize(c).ok().is_some_and(|c| Some(c) == fs::canonicalize("image").ok()) {
-        return Err("--release refuses the default creds dir image/ (dev keys and bring-up credentials)".into());
+    let repo = fs::canonicalize(".")?;
+    // the nearest existing ancestor: keygen's dir does not exist yet
+    if std::path::absolute(c)?.ancestors().find_map(|a| fs::canonicalize(a).ok()).is_some_and(|a| a.starts_with(&repo)) {
+        return Err(format!("--release refuses a creds dir inside the repo ({c}): the repo is mounted into build containers").into());
     }
     Ok(())
 }
@@ -171,6 +174,7 @@ mod tests {
         assert!(release_creds(None).is_err());
         assert!(release_creds(Some("image")).is_err());
         assert!(release_creds(Some("./image/")).is_err());
+        assert!(release_creds(Some("release-creds-not-made-yet")).is_err(), "inside the repo");
         assert!(release_creds(Some("/nonexistent-release-creds")).is_ok());
     }
 
