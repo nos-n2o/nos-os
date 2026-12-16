@@ -9,7 +9,7 @@ pub(crate) fn download(url: &str, to: &Path) -> Res<()> {
 /// `download`, then `mirror` if the primary fails (GitHub runners cannot reach busybox.net); the SHA-256 and signature checks still apply.
 pub(crate) fn download_or(url: &str, mirror: Option<&str>, to: &Path) -> Res<()> {
     let part = to.with_extension("part");
-    let ok = Command::new("curl").args(["-fsSL", "--retry", "3", "-o"]).arg(&part).arg(url).stdout(crate::ui::out()).stderr(crate::ui::err()).status()?.success();
+    let ok = Command::new("curl").args(["-fsSL", "--retry", "3", "--retry-all-errors", "-o"]).arg(&part).arg(url).stdout(crate::ui::out()).stderr(crate::ui::err()).status()?.success();
     if !ok {
         let _ = fs::remove_file(&part);
         if let Some(m) = mirror {
