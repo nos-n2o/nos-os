@@ -19,6 +19,7 @@ A Linux image built from scratch to host [NOS](../nos), a network operating syst
 - `nos-build` (this repo's one Rust binary: `src/`, vendored deps in `vendor/`, `cargo build --release`) is the whole build and the only entry point: no Makefile, no bash/shell scripts. It orchestrates from outside the containers (`docker exec` argv, nothing copied in) and is never part of an image. Every stage must keep the artifact hashes (docs/boot.md, README). Output is terse (log in `out/nos-build-*.log`, `-v` streams). Plan: docs/rust.md.
 - Every SBOM component needs `nos-os:sig`/`nos-os:sums` + `nos-os:sig-key` (key in `sbom/keys/`) or `nos-os:unsigned` + reason; `nos-build fetch`/`verify-sbom` enforce it (src/verify.rs).
 - Build helpers that run during a build must be linked statically (`--static`); builder detection leaking into binaries breaks reproducibility, so pin it in the recipe.
+- Releases are signed in the protected GitHub environment `release` (`.github/workflows/release.yml`, docs/release.md). Agents share the owner's account and could technically do it, but NEVER: approve or reject a `release` deployment; create or edit that environment, its secret (`NOS_RELEASE_KEYS`), the rulesets or branch protection; push, move or delete `v*` tags; publish, edit or delete a draft release; generate or read release keys.
 
 ## Status and next steps (keep in sync with README.md)
 - Done and booted under QEMU/OVMF: toolchain, buildenv (pass A/B), kernel, GRUB, init, OpenSSH, serial login. All artifacts reproducible across Debian bookworm/trixie bootstraps.
