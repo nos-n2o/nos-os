@@ -17,6 +17,7 @@ CI never builds the toolchain, the buildenv or Rust (hours, more than a hosted r
 - `--dry-run`: everything but the upload, to test `pull`. Do not commit its lock.
 - Redo it when one of these changes (CI's `pull --check` fails until then, Renovate PRs included): `sbom/{toolchain,buildenv,rust}.cdx.json`, `docker/{builder,rustboot,buildenv}.Dockerfile`, `src/{toolchain,buildenv,rust,recipes,image}.rs`. A comment-only edit counts.
 - Trust: CI runs an image built on the publisher's machine. The tar hashes in the lock and the release notes are reproducible, so anyone can rebuild and compare.
+- If `publish` fails the `rustc --version` check with a `librustc_driver-<hash>` that is not the staged one, BuildKit served a stale context (it caches the local context by directory name and keeps files of equal path, size and mtime; the staged files all have mtime 1970): `docker builder prune --filter type=source.local`, then `publish` again.
 
 ## What runs
 | Workflow, job | When | Does |

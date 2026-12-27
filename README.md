@@ -101,7 +101,7 @@ Same sources give the same bytes, regardless of which Debian release bootstraps 
 | Artifact | SHA-256 (start) | Checked |
 |---|---|---|
 | Toolchain tar | `4eba90b0` | hardened defaults + plugin-capable dynamic gcc; bookworm vs trixie identical (`nos-build repro`). Was `f9c72945` |
-| Buildenv (pass B) tar | `6c07a832` | with cmake; one build since (the two-build check was `864f9240`, before e2fsprogs) |
+| Buildenv (pass B) tar | `c9c43766` | published as `buildenv-4077fb45d73683cd`; pass B built twice from the same pass A: identical. Was `6c07a832` (the pass A or builder moved: pass A is not expected to match across builders) |
 | Rust `rust.tar` (1.100.1, musl host) | `1874e6ed` | final step built twice from a clean source tree (same glibc 1.99.0 stage0): identical; intermediate steps cached; chain across bootstraps not rechecked. Was `94e193f9` (1.99.0) |
 | Disk image `out/disk/nos.img` (`--nos`) | `32311b65` | nos 0707ad57, built twice from a clean `out/nos/target`: identical (NOS's build time is the source commit's, `SOURCE_DATE_EPOCH`). Needs the same `<creds>/local/sign` keys; the IMA and gpg signatures are deterministic, mtools/mkfs.fat get `SOURCE_DATE_EPOCH` and sbsign a fixed signing time |
 | Container `nos-container.tar` (prod) | `97d32c86` | same NOS builds: identical. No key material in it |
