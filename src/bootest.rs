@@ -729,7 +729,7 @@ const SSHD_CAPS: u64 = 0x2004_24e1;
 /// `bounding`: the capabilities the host allows (all on the disk; a container's `--cap-add` set).
 pub fn expected_procs(m: &Manifest, bounding: u64) -> Res<Vec<(String, String)>> {
     let mut v = vec![];
-    for b in m.binaries.iter().filter(|b| b.name != "nos-sandbox-exec") { // the trampoline execs the daemon
+    for b in m.binaries.iter().filter(|b| !["nos-sandbox-exec", "nos-gnmid"].contains(&b.name.as_str())) { // the trampoline execs the daemon; nos-gnmid runs as nos-restd (uid 10011) only once `gnmi` is configured (ponytail: not covered by the boot test, add a `gnmi` object to its config to cover it)
         let (uid, caps) = match b.name.as_str() {
             "nos-watchdogd" => (m.entry_uid, u64::from(b.caps)),
             "nos-sshd" => (0, SSHD_CAPS),
